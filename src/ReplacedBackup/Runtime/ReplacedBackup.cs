@@ -13,7 +13,22 @@ namespace SkinForger
         private static string _skinsRoot;
         private static string _statePath;
         private static bool _ready;
+        private static string _pendingRoot;
         private static Dictionary<string, string> _known;
+
+        /// <summary>
+        /// Remembers where the player's skins are WITHOUT building the baseline.
+        ///
+        /// 2026-11-29: Initialize walks the whole Images tree and hashes everything it has not seen. On the
+        /// author's machine that was 3078 files and 1.9 seconds of every single launch -- paid before the
+        /// game could start, for a guard that only has to exist the moment something WRITES a file. The
+        /// walk now happens inside the first write, Dump or Reload instead (see EnsureReady), where a
+        /// moment's work is invisible and where it is actually needed.
+        /// </summary>
+        public static void Prepare(string skinsRoot)
+        {
+            if (!string.IsNullOrEmpty(skinsRoot)) _pendingRoot = skinsRoot;
+        }
 
         public static void Initialize(string skinsRoot)
         {
@@ -25,6 +40,7 @@ namespace SkinForger
             {
                 RequireResourcePath(root);
                 _skinsRoot = root;
+                _pendingRoot = root;
                 _statePath = Path.Combine(Path.GetDirectoryName(root), "UserData", "SkinForger", "replaced-state-v1.json");
                 RequireResourcePath(_statePath);
                 _known = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -109,6 +125,8 @@ namespace SkinForger
 
         private static void EnsureReady()
         {
+            // The baseline is built here, the first time anything needs it -- see Prepare.
+            if (!_ready && !string.IsNullOrEmpty(_pendingRoot)) Initialize(_pendingRoot);
             if (!_ready) throw new IOException("SkinForger backup state is unavailable; operation cancelled");
         }
 

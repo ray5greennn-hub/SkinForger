@@ -332,8 +332,10 @@ internal static class FontHooks
             // A box of width 0 does not wrap either: "ENTER! " on the home screen is centred in a 0-wide box (2026-11-15).
             bool oneLine = text.horizontalOverflow == HorizontalWrapMode.Overflow || text.rectTransform.rect.width < 1f ||
                            WidthFollowsText(text.rectTransform);
-            bool fit = oneLine && !text.resizeTextForBestFit && !string.IsNullOrEmpty(text.text);
-            float before = fit ? text.preferredWidth : 0f;
+            bool measure = !text.resizeTextForBestFit && !string.IsNullOrEmpty(text.text);
+            // And the same for WIDTH against the label's OWN BOX (2026-11-27, the update dialog's buttons). See WidthRoom.
+            float across = measure && text.horizontalOverflow == HorizontalWrapMode.Wrap ? WidthRoom(text.rectTransform) : 0f;
+            float before = measure && (oneLine || across > 0f) ? text.preferredWidth : 0f;
             // And the same for HEIGHT (2026-11-21, the character select screen). See HeightRoom.
             float room = text.resizeTextForBestFit || string.IsNullOrEmpty(text.text) ? 0f
                 : HeightRoom(text.rectTransform, text.verticalOverflow == VerticalWrapMode.Truncate);
@@ -345,7 +347,12 @@ internal static class FontHooks
             if (before > 1f)
             {
                 float after = text.preferredWidth;
-                if (after > before * 1.02f) ratio = Math.Min(ratio, before / after);
+                if (oneLine && after > before * 1.02f) ratio = Math.Min(ratio, before / after);
+                if (across > 0f && before <= across + 0.5f && after > across)
+                {
+                    ratio = Math.Min(ratio, across / after);
+                    ReportTooWide(text.transform, text.text, before, after, across);
+                }
             }
             if (room > 0f && beforeHeight > 0f && beforeHeight <= room + 0.5f)
             {
@@ -401,10 +408,11 @@ internal static class FontHooks
             int baseSize = OriginalSizes.TryGetValue(text.Pointer, out int remembered) ? remembered : text.fontSize;
             float room = HeightRoom(rect, text.verticalOverflow == VerticalWrapMode.Truncate);
             bool oneLine = text.horizontalOverflow == HorizontalWrapMode.Overflow || rect.rect.width < 1f || WidthFollowsText(rect);
+            float across = text.horizontalOverflow == HorizontalWrapMode.Wrap ? WidthRoom(rect) : 0f;
 
             text.font = gameFont;
             text.fontSize = baseSize;
-            float beforeWidth = oneLine ? text.preferredWidth : 0f;
+            float beforeWidth = oneLine || across > 0f ? text.preferredWidth : 0f;
             float beforeHeight = room > 0f ? text.preferredHeight : 0f;
 
             text.font = _active;
@@ -413,7 +421,12 @@ internal static class FontHooks
             if (beforeWidth > 1f)
             {
                 float after = text.preferredWidth;
-                if (after > beforeWidth * 1.02f) ratio = Math.Min(ratio, beforeWidth / after);
+                if (oneLine && after > beforeWidth * 1.02f) ratio = Math.Min(ratio, beforeWidth / after);
+                if (across > 0f && beforeWidth <= across + 0.5f && after > across)
+                {
+                    ratio = Math.Min(ratio, across / after);
+                    ReportTooWide(text.transform, text.text, beforeWidth, after, across);
+                }
             }
             if (room > 0f && beforeHeight > 0f && beforeHeight <= room + 0.5f)
             {
@@ -452,10 +465,11 @@ internal static class FontHooks
             float baseSize = OriginalTmpSizes.TryGetValue(text.Pointer, out float remembered) ? remembered : text.fontSize;
             float room = HeightRoom(rect, text.overflowMode != TextOverflowModes.Overflow);
             bool oneLine = !text.enableWordWrapping || rect.rect.width < 1f || WidthFollowsText(rect);
+            float across = text.enableWordWrapping ? WidthRoom(rect) : 0f;
 
             text.font = gameFont;
             text.fontSize = baseSize;
-            float beforeWidth = oneLine ? text.GetPreferredValues(text.text).x : 0f;
+            float beforeWidth = oneLine || across > 0f ? text.GetPreferredValues(text.text).x : 0f;
             float beforeHeight = room > 0f ? text.GetPreferredValues(text.text).y : 0f;
 
             text.font = _activeTmp;
@@ -464,7 +478,12 @@ internal static class FontHooks
             if (beforeWidth > 1f)
             {
                 float after = text.GetPreferredValues(text.text).x;
-                if (after > beforeWidth * 1.02f) ratio = Math.Min(ratio, beforeWidth / after);
+                if (oneLine && after > beforeWidth * 1.02f) ratio = Math.Min(ratio, beforeWidth / after);
+                if (across > 0f && beforeWidth <= across + 0.5f && after > across)
+                {
+                    ratio = Math.Min(ratio, across / after);
+                    ReportTooWide(text.transform, text.text, beforeWidth, after, across);
+                }
             }
             if (room > 0f && beforeHeight > 0f && beforeHeight <= room + 0.5f)
             {
@@ -538,6 +557,47 @@ internal static class FontHooks
             return null;   // the nearest mask is a scroll viewport or similar: that one has to keep clipping
         }
         return null;
+    }
+
+    private static readonly HashSet<string> TooWideSaid = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// How much room a label has ACROSS its own box, in its own local units; 0 means the box is not a limit.
+    ///
+    /// Why this exists (2026-11-27, the "new version" dialog's two buttons): the key icon sat ON TOP of the
+    /// first character of 暂不更新 / 前往更新 -- the same shape of bug as "ENTER!" in BUG-072, but neither of
+    /// the two width rules could fire on it. Those two rules ask whether the label is a ONE-LINE label (it
+    /// overflows its box, or its box follows its text); a button label that simply wraps inside a fixed box is
+    /// neither, so its width was never looked at, and a wider font made the drawn text spill out of the box
+    /// sideways, over the icon the game had placed next to it.
+    ///
+    /// This is the missing third case and the same promise as the height rule right below it: the game's own
+    /// text fitted inside the box it was given, so ours has to fit as well -- if it does not, it is drawn
+    /// smaller rather than allowed to spill. The guard "the GAME's text fitted too" is what keeps labels the
+    /// game itself draws wider than their box (a deliberately 0-wide or tiny box) exactly as they were.
+    /// </summary>
+    private static float WidthRoom(RectTransform rect)
+    {
+        try
+        {
+            float width = rect.rect.width;
+            return width > 1f ? width : 0f;
+        }
+        catch (Exception) { return 0f; }   // a label whose box cannot be read is left exactly as it was
+    }
+
+    /// <summary>Says, once per label, that the replacement font drew it wider than its box and was scaled back.</summary>
+    private static void ReportTooWide(Transform? where, string? content, float before, float after, float room)
+    {
+        try
+        {
+            string path = PathOf(where);
+            if (!TooWideSaid.Add(path) || TooWideSaid.Count > 24) return;
+            MelonLogger.Msg($"{Prefix} \"{content}\" was wider than its box after the font change " +
+                            $"({before:0.#} -> {after:0.#} in {room:0.#}), so it is drawn smaller instead of spilling " +
+                            $"over what sits beside it: {path}");
+        }
+        catch (Exception) { }
     }
 
     private static readonly HashSet<string> TooTallSaid = new(StringComparer.Ordinal);
@@ -657,9 +717,11 @@ internal static class FontHooks
                     if (OriginalTmpSizes.Remove(text.Pointer, out float gameSize)) text.fontSize = gameSize;
                 }
                 // Same width rule as UGUI labels (TextMeshPro labels did not get it in 8673EE1E).
-                bool fit = (!text.enableWordWrapping || text.rectTransform.rect.width < 1f || WidthFollowsText(text.rectTransform)) &&
-                           !text.enableAutoSizing && !string.IsNullOrEmpty(text.text);
-                float before = fit ? text.GetPreferredValues(text.text).x : 0f;
+                bool oneLine = !text.enableWordWrapping || text.rectTransform.rect.width < 1f || WidthFollowsText(text.rectTransform);
+                bool measure = !text.enableAutoSizing && !string.IsNullOrEmpty(text.text);
+                // And the same for WIDTH against the label's OWN BOX (2026-11-27). See WidthRoom.
+                float across = measure && text.enableWordWrapping ? WidthRoom(text.rectTransform) : 0f;
+                float before = measure && (oneLine || across > 0f) ? text.GetPreferredValues(text.text).x : 0f;
                 // And the same for HEIGHT (2026-11-21, the character select screen). See HeightRoom.
                 float room = text.enableAutoSizing || string.IsNullOrEmpty(text.text) ? 0f
                     : HeightRoom(text.rectTransform, text.overflowMode != TextOverflowModes.Overflow);
@@ -671,7 +733,12 @@ internal static class FontHooks
                 if (before > 1f)
                 {
                     float after = text.GetPreferredValues(text.text).x;
-                    if (after > before * 1.02f) ratio = Math.Min(ratio, before / after);
+                    if (oneLine && after > before * 1.02f) ratio = Math.Min(ratio, before / after);
+                    if (across > 0f && before <= across + 0.5f && after > across)
+                    {
+                        ratio = Math.Min(ratio, across / after);
+                        ReportTooWide(text.transform, text.text, before, after, across);
+                    }
                 }
                 if (room > 0f && beforeHeight > 0f && beforeHeight <= room + 0.5f)
                 {
@@ -808,7 +875,12 @@ internal static class FontHooks
         string path = PathOf(text.transform);
         bool watched = content.IndexOf("ENTER", StringComparison.OrdinalIgnoreCase) >= 0 ||
                        path.IndexOf("PnlRole", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                       path.IndexOf("PnlElfin", StringComparison.OrdinalIgnoreCase) >= 0;
+                       path.IndexOf("PnlElfin", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                       // 2026-11-27: the buttons of the game's own message box (the "new version" dialog), whose
+                       // key icon ended up on top of the first character. If the width rule below did not settle
+                       // it, these lines say what the label, its box and the icon beside it actually are.
+                       path.IndexOf("MessageBox", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                       path.IndexOf("BtnGroup", StringComparison.OrdinalIgnoreCase) >= 0;
         if (!watched) return;
         if (!Diagnosed.Add(path + "|" + content + "|" + _activeLanguage) || Diagnosed.Count > 24) return;
         MelonLogger.Msg($"{Prefix} how \"{content.Replace("\n", " ")}\" is drawn: {Material(text)}");

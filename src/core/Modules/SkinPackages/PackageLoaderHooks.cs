@@ -212,14 +212,58 @@ internal static class PackageLoaderHooks
             }
             if (known.Count == 0) return;   // the tables are not loaded yet: saying "none of them exist" would be a lie
             foreach (MountedSkin skin in PackageMounts.Skins)
-                if (!known.Contains(skin.Costume) && UnknownCostumeSaid.Add(skin.Costume))
-                    MelonLogger.Warning($"{Prefix} {skin.ButtonLabel}: this skin is for \"{skin.Costume}\", and this " +
-                                        "copy of Muse Dash has no such character or elfin (a different version or " +
-                                        "platform). It is installed, and it will never show anything.");
+            {
+                if (known.Contains(skin.Costume)) continue;
+                // A map's enemies are a costume too, and they are in no character or elfin table: Main
+                // builds that list from the game's asset catalog (2026-11-24). Asked for only here, where
+                // a warning is already about to be printed, so a session with no odd package never pays
+                // for reading the catalog.
+                if (MainOwned().Contains(skin.Costume)) continue;
+                if (!UnknownCostumeSaid.Add(skin.Costume)) continue;
+                MelonLogger.Warning($"{Prefix} {skin.ButtonLabel}: this skin is for \"{skin.Costume}\", and this " +
+                                    "copy of Muse Dash has no such character, elfin or map (a different version or " +
+                                    "platform). It is installed, and it will never show anything.");
+            }
         }
         catch (Exception exception)
         {
             MelonLogger.Warning($"{Prefix} costume check: {exception.GetBaseException().Message}");
+        }
+    }
+
+    /// <summary>
+    /// The folders Main owns that are in no character or elfin table: a map's enemies, and the
+    /// backgrounds. Nothing when this Main has no such lists (an older build, which is exactly when the
+    /// warning above was right about everything it saw).
+    /// </summary>
+    private static HashSet<string> MainOwned()
+    {
+        if (_mainOwned != null) return _mainOwned;
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Asked for one at a time, with the name written out, and not through a loop over an array of
+        // names: Analysis/contract-parity.py reads these asks out of the source, and a name it cannot
+        // see is a binding nothing checks. It went quietly from "60 satisfied" to "59 satisfied, 0
+        // missing" the first time this was a loop -- a false green, which is the one kind of tool answer
+        // this project refuses to live with.
+        Add(AccessTools.DeclaredMethod(_host, "EnemySceneNames", Type.EmptyTypes), names);
+        Add(AccessTools.DeclaredMethod(_host, "BackgroundFolderNames", Type.EmptyTypes), names);
+        Add(AccessTools.DeclaredMethod(_host, "LoosePageNames", Type.EmptyTypes), names);
+        return _mainOwned = names;
+    }
+
+    private static HashSet<string>? _mainOwned;
+
+    /// <summary>Adds the strings a no-argument host method returns; a missing one adds nothing.</summary>
+    private static void Add(MethodInfo? method, HashSet<string> into)
+    {
+        try
+        {
+            if (method?.Invoke(null, null) is string[] found)
+                foreach (string name in found) into.Add(name);
+        }
+        catch (Exception exception)
+        {
+            MelonLogger.Warning($"{Prefix} {method?.Name}: {exception.GetBaseException().Message}");
         }
     }
 

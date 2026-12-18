@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text.Json;
 using SkinForger.R47.Core;
 
@@ -152,13 +152,26 @@ internal static class SpecResolver
                     if (ow <= 0 || oh <= 0) continue;
                     double left = (w - ow) / 2.0, top = (h - oh) / 2.0;   // no JSON: assume centred
                     string source = "disk-centred";
-                    string json = Path.ChangeExtension(png, ".json");
+                    // Either shape of record: the picture's own sidecar, or its entry in the folder's
+                    // one anchors.json (2026-12-07 -- reading only the sidecar made a folded folder's
+                    // enlarged frames fall back to "centred", which moves them).
+                    string? record = global::SkinForger.SkinPackages.AnchorRecords.Text(png);
                     // Same-size PNG: the original fills the canvas. Dumped JSON anchors are not image centres, so they
                     // cannot be used without Main's default anchor (R4-9: 303 false rejections).
                     if (w == ow && h == oh) { left = 0; top = 0; source = "disk-same-size"; }
-                    else if (global::SkinForger.SkinPackages.VirtualFiles.FileExists(json))
+                    // The author's own statement first: "extraLeft" / "extraTop" (per picture, or once at
+                    // the top of the folder's anchors.json) ARE this left / top. 2026-12-07: AutoAnchor had
+                    // always obeyed them and this resolver never had, so the anchor and the geometry could
+                    // place the same picture differently.
+                    else if (global::SkinForger.SkinPackages.AnchorRecords.Extra(png, w - ow, h - oh) is { } said)
                     {
-                        using JsonDocument j = JsonDocument.Parse(global::SkinForger.SkinPackages.VirtualFiles.ReadAllText(json));
+                        left = said.Left;
+                        top = said.Top;
+                        source = "disk-author-extra";
+                    }
+                    else if (record != null)
+                    {
+                        using JsonDocument j = JsonDocument.Parse(record);
                         JsonElement root = j.RootElement;
                         string origin = Str(root, "origin");
                         if (root.TryGetProperty("anchorX", out _) && root.TryGetProperty("anchorY", out _) &&

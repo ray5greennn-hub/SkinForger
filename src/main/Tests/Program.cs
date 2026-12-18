@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using SkinForger.Main.Pure;
 
 namespace SkinForger.Main.Tests;
@@ -384,6 +384,13 @@ internal static class Program
         CanvasMatchRules();
         OtherPictureRules();
         OverflowingRegionRules();
+        EnemyRosterRules();
+        EnemyStoreRules();
+        EnemyDescriptionRules();
+        BackgroundRosterRules();
+        BackgroundStoreRules();
+        SpriteSheetRules();
+        DumpedSceneResolvesRules();
 
         string? images = args.Length > 0 ? args[0] : null;
         if (images != null && Directory.Exists(images)) RealFiles(images);
@@ -555,6 +562,8 @@ internal static class Program
         Check("reserved: library mount", MainLayout.IsReservedFolderName("sfpkg-library"));
         Check("reserved: replaced", MainLayout.IsReservedFolderName("replaced"));
         Check("reserved: anything with atlas/cache/backup", MainLayout.IsReservedFolderName("my-atlas-cache"));
+        Check("reserved: the pictures that belong to no costume", MainLayout.IsReservedFolderName("Other"));
+        Check("reserved: the mouse pointer", MainLayout.IsReservedFolderName("cursor"));
         Check("not reserved: a real costume", !MainLayout.IsReservedFolderName("Bassist"));
         Check("safe file name strips invalid characters", MainLayout.SafeFileName("hair:1/2") == "hair_1_2", MainLayout.SafeFileName("hair:1/2"));
         Check("safe file name of nothing", MainLayout.SafeFileName("   ") == "unnamed");
@@ -636,6 +645,8 @@ internal static class Program
         Check("reset starts the numbering again", naming.NextFileName("char_1_rock_fail", "1_images_rock/hair_B") == "hair_B.png");
 
         Check("manifest file uses a backslash", DumpNaming.ManifestFile("char_1_rock", "hair_B.png") == @"char_1_rock\hair_B.png");
+        // A loose page's folder IS the page, so its manifest names the file alone (2026-12-07).
+        Check("a flat manifest file has no folder", DumpNaming.ManifestFile("1110_road", "A_body.png", flat: true) == "A_body.png");
 
         RegionManifestEntry entry = DumpNaming.Entry("char_1_rock_fail", "hair_B_2.png", "1_images_bunny/hair_B",
             "1_images_bunny/hair_B", new PixelRect(5, 6, 7, 8), true, 90, 7, 8, 0f, 0f, 0.1f, 0.2f, 0.3f, 0.4f);
@@ -650,6 +661,8 @@ internal static class Program
         Check("censored name is not a part", !DumpNaming.IsPartImage(@"char_1_bunny\body_1_hexie.png"));
         Check("nested path is not a part", !DumpNaming.IsPartImage(@"char_1_rock\sub\hair_B.png"));
         Check("loose file is not a part", !DumpNaming.IsPartImage("manifest.json"));
+        Check("a flat part image is accepted", DumpNaming.IsPartImage("A_body.png"));
+        Check("a flat censored image is not a part", !DumpNaming.IsPartImage("body_1_hexie.png"));
     }
 
     private static void GeometryRules()
@@ -760,6 +773,13 @@ internal static class Program
         Check("a repeated name is numbered", repeats[0].FileName == "hair.png" && repeats[1].FileName == "hair_2.png");
         Check("a numbered part keeps the plain display name", repeats[1].Entry.DisplayName == "hair");
         Check("the two are different parts", repeats[0].Entry.Identity != repeats[1].Entry.Identity);
+
+        // A loose page, dumped flat: no atlas folder in the path or in the manifest, everything else equal.
+        List<PlannedPart> flat = DumpPlan.ForAtlas(new[] { Upright() }, atlas, atlasWidth, atlasHeight, flat: true);
+        Check("a flat plan writes straight into the folder", flat[0].RelativePath == "body.png");
+        Check("a flat manifest entry has no folder either", flat[0].Entry.File == "body.png");
+        Check("a flat entry keeps the atlas and the identity",
+              flat[0].Entry.Atlas == "char_test" && flat[0].Entry.Identity == "char_test|body|body");
 
         // Parts that must be left out, each with its reason.
         skips.Clear();
@@ -1123,13 +1143,57 @@ internal static class Program
         // Refusals, each with its reason.
         AtlasComposition refused = AtlasComposer.Compose(original, width, height, new[]
         {
-            new Replacement("a|wide|wide", PixelMath.Transparent(200, 4), 200, 4),
+            new Replacement("a|huge|huge", PixelMath.Transparent(AtlasComposer.WidestAtlas + 8, 2),
+                            AtlasComposer.WidestAtlas + 8, 2),
             new Replacement("a|lying|lying", new byte[8], 10, 10),
         });
-        Check("an image wider than the atlas is refused", refused.Refused.Any(r => r.Contains("does not fit")));
+        Check("an image past the widest atlas is refused", refused.Refused.Any(r => r.Contains("widest atlas")));
         Check("an image whose buffer does not match its size is refused", refused.Refused.Any(r => r.Contains("bytes")));
         Check("a refused image is not placed", refused.Placed.Count == 0);
-        Check("and the atlas does not grow for it", refused.Height == height);
+        Check("and the atlas does not grow for it", refused.Height == height && refused.Width == width);
+
+        // ---- the atlas grows SIDEWAYS for a part wider than its own page (2026-11-26).
+        //
+        // The road notes: a 128x512 page whose A_body region the game packed sideways, so replacing it
+        // needs 154 px of width that the page does not have. Every one of those was refused, and a
+        // refused body is a body that does not appear.
+        const int narrow = 128, tall = 512;
+        byte[] page = PixelMath.Transparent(narrow, tall);
+        Fill(page, narrow, new PixelRect(0, 0, narrow, tall), 3, 4, 5, 255);
+        byte[] bodyPixels = PixelMath.Transparent(154, 96);
+        Fill(bodyPixels, 154, new PixelRect(0, 0, 154, 96), 250, 0, 0, 255);
+        AtlasComposition wide = AtlasComposer.Compose(page, narrow, tall, new[]
+        {
+            new Replacement("1110_road|A_body|A_body", bodyPixels, 154, 96),
+            new Replacement("1110_road|A_hurt|A_hurt", PixelMath.Transparent(81, 54), 81, 54),
+        });
+        Check("a part wider than its page is placed, not refused",
+              wide.Refused.Count == 0 && wide.Placed.Count == 2, string.Join("; ", wide.Refused));
+        Check("the atlas grew across to hold it", wide.Width >= 154 + AtlasComposer.Padding * 2,
+              wide.Width.ToString());
+        Check("and the width is a multiple of four", wide.Width % 4 == 0, wide.Width.ToString());
+        Check("the game's own pixels are still at their own coordinates",
+              PixelMath.Same(PixelMath.Crop(wide.Pixels, wide.Width, wide.Height, new PixelRect(0, 0, narrow, tall)),
+                             page));
+        Check("nothing of the game's art leaked into the new column",
+              At(wide.Pixels, wide.Width, narrow + 1, 10, 3) == 0);
+        PlacedReplacement wideBody = wide.Placed.Single(p => p.Identity.EndsWith("A_body"));
+        Check("the wide part keeps its own size", wideBody.Rect.Width == 154 && wideBody.Rect.Height == 96);
+        Check("and its UVs name its own rectangle",
+              RegionGeometry.StoredRect(wideBody.U, wideBody.V, wideBody.U2, wideBody.V2,
+                                        wide.Width, wide.Height) == wideBody.Rect);
+
+        // Every region the composer did not touch has to be told the atlas got wider, exactly as it is
+        // told when it gets taller. A u is a fraction of the width and the width changed.
+        var stayed = new PixelRect(4, 279, 92, 189);
+        PlacedReplacement was = AtlasComposer.Place("1", stayed, narrow, tall);
+        (float wasU, float wasU2) = AtlasComposer.RebaseAcross(was.U, was.U2, narrow, wide.Width);
+        (float wasV, float wasV2) = AtlasComposer.Rebase(was.V, was.V2, tall, wide.Height);
+        PixelRect still = RegionGeometry.StoredRect(wasU, wasV, wasU2, wasV2, wide.Width, wide.Height);
+        Check("an untouched region still names its own pixels after the atlas got wider", still == stayed,
+              $"{still} vs {stayed}");
+        Check("rebasing across an atlas that did not widen changes nothing",
+              AtlasComposer.RebaseAcross(0.25f, 0.75f, narrow, narrow) == (0.25f, 0.75f));
 
         // The order of the placements does not depend on the order they arrive in.
         AtlasComposition first = AtlasComposer.Compose(original, width, height, new[]
@@ -1999,6 +2063,644 @@ internal static class Program
 
         int pngs = Directory.EnumerateFiles(folder, "*.png").Count();
         Console.WriteLine($"  {names.Count} named, {present} present, {pngs} png file(s) in the folder");
+    }
+
+
+    // ---------------------------------------------------------------- enemies
+
+    /// <summary>
+    /// Reading the Enemies list out of the game's own asset catalog.
+    ///
+    /// The rules are checked against hand-written paths first, because they have to hold whatever the game
+    /// ships; the real catalog is then read if it is there, and the only thing asserted about it is that it
+    /// produced scenes at all. Asserting counts against a file the game updates would be a test that breaks
+    /// on patch day for no fault of SkinForger's.
+    /// </summary>
+    private static void EnemyRosterRules()
+    {
+        const string root = "Assets/Static Resources/Data/GameScenes/";
+
+        Check("a boss prefab is read",
+              EnemyRoster.Split(root + "01/Nodes/0101/0101_boss.prefab",
+                                out string code, out string folder, out string name, out EnemyAsset kind) &&
+              code == "01" && folder == "Nodes/0101" && name == "0101_boss" && kind == EnemyAsset.Prefab,
+              $"{code} | {folder} | {name} | {kind}");
+
+        Check("a Spine atlas beside it is read",
+              EnemyRoster.Split(root + "01/Nodes/0101/anime/spi/0101.atlas.txt",
+                                out code, out folder, out name, out kind) &&
+              code == "01" && folder == "Nodes/0101/anime/spi" && name == "0101" && kind == EnemyAsset.Atlas,
+              $"{code} | {folder} | {name} | {kind}");
+
+        Check("the skeleton beside it is read too, and is not an atlas",
+              EnemyRoster.Split(root + "01/Nodes/0104/anime/spi/0104.skel.bytes",
+                                out code, out folder, out name, out kind) &&
+              code == "01" && name == "0104" && kind == EnemyAsset.Skeleton,
+              $"{code} | {folder} | {name} | {kind}");
+
+        Check("the map itself is not an enemy",
+              !EnemyRoster.Split(root + "01/Environments/_prefab/scene_01.prefab", out _, out _, out _, out _));
+        Check("Dave's misspelt Enviroment is not an enemy either",
+              !EnemyRoster.Split(root + "Dave/Enviroment/dave_game_main.prefab", out _, out _, out _, out _));
+        Check("the result panel belongs to the character list",
+              !EnemyRoster.Split(root + "Dave/ResultPanel/dave_mmg_victory.prefab", out _, out _, out _, out _));
+        Check("a texture is none of the three",
+              !EnemyRoster.Split(root + "01/Nodes/0101/anime/spi/0101.png", out _, out _, out _, out _));
+        Check("a path outside the game scenes is ignored",
+              !EnemyRoster.Split("Assets/Static Resources/Data/Characters/char_1/_prefab/battle.prefab",
+                                 out _, out _, out _, out _));
+
+        // The atlas sits two folders below the prefabs; the nearest folder that has prefabs must own it.
+        Check("an atlas is paired with the prefabs above it",
+              EnemyRoster.NearestWithPrefabs("Nodes/0101/anime/spi",
+                  new[] { "Nodes/0101", "Nodes/0102/image/0102_air" }) == "Nodes/0101");
+        Check("the DEEPEST matching folder wins",
+              EnemyRoster.NearestWithPrefabs("Nodes/0803/image/0803_air_sp/a",
+                  new[] { "Nodes/0803", "Nodes/0803/image/0803_air_sp" }) == "Nodes/0803/image/0803_air_sp");
+        Check("an atlas no prefab folder contains has no owner",
+              EnemyRoster.NearestWithPrefabs("Nodes/s01Atlas", new[] { "Nodes/0101" }) == null);
+        Check("a prefix that is not a folder boundary does not count",
+              EnemyRoster.NearestWithPrefabs("Nodes/0101x/spi", new[] { "Nodes/0101" }) == null);
+
+        // The saved key comes from the scene code, so a new scene cannot move an existing choice.
+        Check("the shared notes are index 0", EnemyRoster.IndexOf("Common") == 0);
+        Check("map 1 is index 1", EnemyRoster.IndexOf("01") == 1);
+        Check("map 12 is index 12", EnemyRoster.IndexOf("12") == 12);
+        Check("a named scene is parked above the maps", EnemyRoster.IndexOf("touhou_black") >= 1000);
+        Check("a named scene's key is the same every time",
+              EnemyRoster.IndexOf("touhou_black") == EnemyRoster.IndexOf("touhou_black"));
+        Check("the folder name says what it is", EnemyRoster.FolderNameOf("01") == "Scene01");
+        Check("the shared notes have a folder too", EnemyRoster.FolderNameOf("Common") == "SceneCommon");
+        Check("a folder name reads back to its scene", EnemyRoster.CodeOfFolder("Scene01") == "01");
+        Check("a costume folder is not an enemy folder", EnemyRoster.CodeOfFolder("Bassist").Length == 0);
+
+        // A whole little catalog, start to finish.
+        var scenes = EnemyRoster.Parse(new[]
+        {
+            root + "01/Nodes/0101/0101_boss.prefab",
+            root + "01/Nodes/0101/boss01_fx.prefab",
+            root + "01/Nodes/0101/anime/spi/0101.atlas.txt",
+            root + "01/Nodes/0102/010201_road_nor_1.prefab",          // sprite notes: no Spine data at all
+            root + "01/Nodes/0102/image/0102_road/0102_road_renderer.prefab",
+            root + "01/Nodes/0105/010501_road_nor_1.prefab",          // draws from the map's shared page
+            root + "01/Nodes/0105/anime/spi/0105.skel.bytes",
+            root + "01/Nodes/s01Atlas/s01_atlas.atlas.txt",           // shared: no prefab folder holds it
+            root + "01/Environments/_prefab/scene_01.prefab",         // the map: not here
+            root + "Common/s00/0002/000201_road_nor_1.prefab",
+            root + "Common/s00/0002/anime/spi/0002_hp.atlas.txt",
+        });
+        Check("two scenes come out of it", scenes.Count == 2, string.Join(" | ", scenes));
+        Check("the shared notes come first", scenes[0].Name == "SceneCommon" && scenes[1].Name == "Scene01");
+        Check("map 1 has the boss group and the shared-page group, and nothing else",
+              scenes[1].Groups.Count == 2 &&
+              scenes[1].Groups[0].Folder == "Nodes/0101" && scenes[1].Groups[1].Folder == "Nodes/0105",
+              string.Join(" | ", scenes[1].Groups));
+        Check("both of the boss group's prefabs are offered to the dump",
+              scenes[1].Groups[0].Prefabs.Count == 2);
+        Check("its one atlas is named", scenes[1].Groups[0].Atlases.Count == 1 &&
+              scenes[1].Groups[0].Atlases[0] == "0101");
+        Check("a group whose page is shared is kept, with no page of its own to expect",
+              scenes[1].Groups[1].Prefabs.Count == 1 && scenes[1].Groups[1].Atlases.Count == 0,
+              string.Join(" | ", scenes[1].Groups[1].Atlases));
+        Check("the sprite-only note group is left out",
+              scenes[1].Groups.All(group => !group.Folder.Contains("0102")));
+
+        // The real file, when this is run inside a game folder.
+        // Walked up to rather than counted out: this project is built to two different folders depending
+        // on the configuration, and a test that silently stops checking the real file is worse than none.
+        string catalog = string.Empty;
+        for (DirectoryInfo? at = new(AppContext.BaseDirectory); at != null; at = at.Parent)
+        {
+            string candidate = Path.Combine(at.FullName, "MuseDash_Data", "StreamingAssets", "aa", "catalog.json");
+            if (File.Exists(candidate)) { catalog = candidate; break; }
+        }
+        if (catalog.Length == 0 || !File.Exists(catalog))
+        {
+            Console.WriteLine("  (the game's catalog.json was not found; the live reading was not checked)");
+            return;
+        }
+        List<string> paths = EnemyRoster.AssetPathsIn(File.ReadAllText(catalog));
+        List<EnemyScene> real = EnemyRoster.Parse(paths);
+        Check("the game's own catalog yields scenes", real.Count > 0, $"{paths.Count} path(s) read");
+        Check("every scene has a group and prefabs to spawn",
+              real.All(scene => scene.Groups.Count > 0 && scene.PrefabCount > 0));
+        Check("every scene names at least one page of its own", real.All(scene => scene.Atlases.Any()));
+        Check("the shared notes are among them", real.Any(scene => scene.Name == "SceneCommon"));
+        Check("no two scenes share a saved key",
+              real.Select(scene => scene.Index).Distinct().Count() == real.Count);
+        Check("no two scenes share a folder",
+              real.Select(scene => scene.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() == real.Count);
+        Console.WriteLine($"  the game's catalog: {real.Count} scene(s), " +
+                          $"{real.Sum(s => s.Groups.Count)} group(s), " +
+                          $"{real.Sum(s => s.Atlases.Count())} atlas(es), " +
+                          $"{real.Sum(s => s.PrefabCount)} prefab(s)");
+        foreach (EnemyScene scene in real)
+            Console.WriteLine($"    {scene.Name,-14} {scene.Groups.Count,3} group(s)  " +
+                              $"{scene.Atlases.Count(),3} atlas(es)  {scene.PrefabCount,4} prefab(s)");
+    }
+
+    /// <summary>
+    /// Saying what a dumped folder holds. The player could not tell one page from another after a Dump,
+    /// and the folder names cannot be changed, so these are what has to carry it.
+    /// </summary>
+    private static void EnemyDescriptionRules()
+    {
+        Check("the shared notes say they are not monsters",
+              EnemyRoster.DescriptionOf("Common").Contains("heart"),
+              EnemyRoster.DescriptionOf("Common"));
+        Check("a map says which map it is", EnemyRoster.DescriptionOf("07").Contains("map 7"),
+              EnemyRoster.DescriptionOf("07"));
+        Check("a named map still says something",
+              EnemyRoster.DescriptionOf("touhou_black").Length > 0);
+
+        // The boss config says group 01 of each map is its boss: 0101_boss on scene_01, 1201_boss on 12.
+        Check("0101 is the boss", EnemyRoster.HintFor("0101").Contains("boss"));
+        Check("1201 is the boss", EnemyRoster.HintFor("1201").Contains("boss"));
+        Check("0103 is not the boss", !EnemyRoster.HintFor("0103").Contains("boss"));
+        Check("0109_air is not the boss", !EnemyRoster.HintFor("0109_air").Contains("boss"));
+        Check("an air page says you jump at it", EnemyRoster.HintFor("0103_air").Contains("air"));
+        Check("a road page says it is on the ground", EnemyRoster.HintFor("0909_road").Contains("ground"));
+        Check("the shared page says it is shared", EnemyRoster.HintFor("s02_atlas").Contains("shared"));
+        Check("the heart is named", EnemyRoster.HintFor("0002_hp").Contains("heart"));
+        Check("the score pick-up is named", EnemyRoster.HintFor("0003_score").Contains("score"));
+        Check("the wall is named", EnemyRoster.HintFor("0011_wall").Contains("wall"));
+        Check("an effect is called an effect, not an enemy",
+              EnemyRoster.HintFor("Fire_BloodheirBuro").Contains("effect"));
+        Check("a page nothing is known about is still called an enemy",
+              EnemyRoster.HintFor("0105").Length > 0);
+        Check("an empty name claims nothing", EnemyRoster.HintFor(null).Length == 0);
+
+        string text = EnemyRoster.WhatIsInHere("Scene01", EnemyRoster.DescriptionOf("01"), new[]
+        {
+            new EnemyRoster.SheetRow("0103_air", 18, 512, 512),
+            new EnemyRoster.SheetRow("0101", 34, 1024, 1024),
+        });
+        Check("the index names the scene", text.Contains("Scene01") && text.Contains("map 1"));
+        Check("the index no longer sends the reader to a reference picture",
+              !text.Contains("_sheet"));
+        Check("the index warns against renaming a folder", text.Contains("Do not rename"));
+        Check("the pages are listed in order, not in the order they were dumped",
+              text.IndexOf("0101", StringComparison.Ordinal) < text.IndexOf("0103_air", StringComparison.Ordinal));
+        Check("each page shows its count and size",
+              text.Contains("34 picture(s)") && text.Contains("1024x1024"));
+        Check("the boss has its own heading in the index", text.Contains("THE BOSS"));
+        Check("ordinary enemies have theirs", text.Contains("ORDINARY ENEMIES"));
+        Check("the boss is listed above the ordinary enemies",
+              text.IndexOf("THE BOSS", StringComparison.Ordinal) <
+              text.IndexOf("ORDINARY ENEMIES", StringComparison.Ordinal));
+        Check("a map's boss is the boss", EnemyRoster.KindOf("0101") == EnemyPageKind.Boss);
+        Check("an air monster is an ordinary enemy", EnemyRoster.KindOf("0103_air") == EnemyPageKind.Enemy);
+        Check("the shared page is still an enemy page", EnemyRoster.KindOf("s02_atlas") == EnemyPageKind.Enemy);
+        Check("the heart is not an enemy", EnemyRoster.KindOf("0002_hp") == EnemyPageKind.Other);
+        Check("the score pick-up is not an enemy", EnemyRoster.KindOf("0003_score") == EnemyPageKind.Other);
+        Check("the wall is not an enemy", EnemyRoster.KindOf("0011_wall") == EnemyPageKind.Other);
+        Check("an effect is not an enemy", EnemyRoster.KindOf("Fire_BloodheirBuro") == EnemyPageKind.Other);
+        Check("an empty dump says so, rather than listing nothing",
+              EnemyRoster.WhatIsInHere("Scene02", "x", Array.Empty<EnemyRoster.SheetRow>()).Contains("nothing was written"));
+    }
+
+    /// <summary>
+    /// A dumped scene folder, read back the way the game reads it when a skin is applied.
+    ///
+    /// This is the one question the offline checks CAN answer about enemies: the replacement does not
+    /// depend on anything about an enemy, only on the lookup every costume already uses. In a song,
+    /// ApplySkeletonByAtlas asks TryFindSelectedSkin "which folder owns page 0101?", and that answer comes
+    /// from SkinIndex over the folder's manifest.json. If the identities a dumped scene produces name the
+    /// pages the game will ask about, and each one resolves to a PNG that is really there, then the
+    /// replacement resolves. What is left to the game is whether the composed page reaches the renderer,
+    /// which is the same code path a character goes through.
+    ///
+    /// Skipped, not failed, when no scene has been dumped: this reads the player's own folder.
+    /// </summary>
+    private static void DumpedSceneResolvesRules()
+    {
+        string images = string.Empty;
+        for (DirectoryInfo? at = new(AppContext.BaseDirectory); at != null; at = at.Parent)
+        {
+            string candidate = Path.Combine(at.FullName, "SkinForger", "SkinCreator", "Images");
+            if (Directory.Exists(candidate)) { images = candidate; break; }
+        }
+        List<string> scenes = images.Length == 0
+            ? new List<string>()
+            : Directory.GetDirectories(images, EnemyRoster.FolderPrefix + "*")
+                  .Concat(Directory.GetDirectories(images, BackgroundRoster.FolderPrefix + "*"))
+                  .Distinct(StringComparer.OrdinalIgnoreCase)
+                  .OrderBy(d => d, StringComparer.OrdinalIgnoreCase).ToList();
+        if (scenes.Count == 0)
+        {
+            Console.WriteLine("  (no scene has been dumped yet; the live read-back was not checked)");
+            return;
+        }
+
+        foreach (string folder in scenes)
+        {
+            string scene = Path.GetFileName(folder);
+
+            // A folder may hold Spine pages, loose scenery, both, or (a map with no Spine at all) only
+            // the second. The manifest belongs to the Spine half and a background without one is not an
+            // error -- it is a map whose every picture is a sprite.
+            bool hasManifest = File.Exists(Path.Combine(folder, RegionManifest.FileName));
+            var claimed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            SkinIndex? index = null;
+            if (hasManifest)
+            {
+                index = SkinIndex.Read(folder, File.Exists, RegionManifest.Read);
+                Check($"{scene}: the manifest reads", index.Problem == null, index.Problem ?? string.Empty);
+                if (index.Problem != null) continue;
+                Check($"{scene}: it names parts", index.Count > 0);
+                foreach (string identity in index.Identities) claimed.Add(RegionManifest.AtlasOf(identity));
+
+                // Every page folder the Dump wrote must be claimed by at least one identity, or the game
+                // will ask about a page no identity answers for and that page is never replaced.
+                List<string> pageFolders = Directory.GetDirectories(folder)
+                    .Where(sub => !File.Exists(Path.Combine(sub, SpriteSheet.FileName)))   // a cut-up page, not a Spine one
+                    .Select(Path.GetFileName)
+                    .Where(name => name != null && !name!.StartsWith("_", StringComparison.Ordinal) &&
+                                   !name.Equals("replaced", StringComparison.OrdinalIgnoreCase))
+                    .Select(name => name!)
+                    .ToList();
+                List<string> unclaimed = pageFolders.Where(name => !claimed.Contains(name)).ToList();
+                Check($"{scene}: every page folder is named by the manifest", unclaimed.Count == 0,
+                      string.Join(", ", unclaimed));
+
+                // And every identity must resolve to a file that is really there -- what
+                // GetExistingRegionPath hands back when the game asks for one part.
+                int missing = index.Identities.Count(identity =>
+                {
+                    string? file = index.FileFor(identity);
+                    return file == null || !File.Exists(file);
+                });
+                Check($"{scene}: every part it names is on disk", missing == 0, $"{missing} missing");
+            }
+
+            // A cut-up page has to name pieces that are really there, and only pieces that fit on it.
+            foreach (string sheetFile in Directory.GetFiles(folder, SpriteSheet.FileName, SearchOption.AllDirectories))
+            {
+                string inside = Path.GetDirectoryName(sheetFile)!;
+                string page = Path.GetFileName(inside);
+                SpriteSheet? sheet = SpriteSheet.Read(File.ReadAllBytes(sheetFile));
+                Check($"{scene}/{page}: the sheet reads", sheet != null);
+                if (sheet == null) continue;
+                List<SpriteSlot> slots = sheet.Slots();
+                Check($"{scene}/{page}: it names pieces", slots.Count > 0);
+                Check($"{scene}/{page}: every piece fits on the page",
+                      slots.All(slot => slot.Rect.FitsIn(sheet.Width, sheet.Height)),
+                      string.Join(", ", slots.Where(slot => !slot.Rect.FitsIn(sheet.Width, sheet.Height))
+                                             .Select(slot => slot.Name).Take(4)));
+                Check($"{scene}/{page}: no two pieces share a name",
+                      slots.Select(slot => slot.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() == slots.Count);
+                int here = Directory.GetFiles(inside, "*.png").Length;
+                Check($"{scene}/{page}: it names every picture in the folder", here <= slots.Count,
+                      $"{here} picture(s), {slots.Count} named");
+            }
+
+            // Nothing may be left in the folder that a package would carry but no part claims: a stray PNG
+            // is packed by name and lands on the player's disk as a part of a skin that has no part for it.
+            List<string> strays = Directory.GetFiles(folder, "*.png", SearchOption.AllDirectories)
+                .Where(file => index == null || !index.Identities.Any(identity =>
+                    string.Equals(index.FileFor(identity), file, StringComparison.OrdinalIgnoreCase)))
+                // A background's scenery is not in the manifest and never could be: it has no atlas and
+                // no part identity. A whole picture is vouched for by its own sidecar, and a piece of a
+                // cut-up page by the sprites.json its folder carries. Anything with neither is a stray.
+                .Where(file => !File.Exists(Path.ChangeExtension(file, ".json")))
+                .Where(file => !File.Exists(Path.Combine(Path.GetDirectoryName(file)!, SpriteSheet.FileName)))
+                .Select(file => Path.GetRelativePath(folder, file))
+                .ToList();
+            Check($"{scene}: no PNG in the folder belongs to nothing", strays.Count == 0,
+                  string.Join(", ", strays.Take(4)) + (strays.Count > 4 ? $" (+{strays.Count - 4})" : string.Empty));
+
+            // The export page refuses a folder outright when one of its PNGs is damaged, and says so
+            // about the folder rather than the file. Same test here, so a bad write is found at the dump
+            // rather than at the export.
+            List<string> damaged = Directory.GetFiles(folder, "*.png", SearchOption.AllDirectories)
+                .Where(file => !LooksLikePng(file))
+                .Select(file => Path.GetRelativePath(folder, file))
+                .ToList();
+            Check($"{scene}: every picture really is a PNG", damaged.Count == 0,
+                  string.Join(", ", damaged.Take(4)));
+
+            int pictures = Directory.GetFiles(folder, "*.png", SearchOption.AllDirectories).Length;
+            Console.WriteLine($"  {scene}: {pictures} picture(s); " +
+                              (index == null ? "no Spine page" : $"{index.Count} part(s) over {claimed.Count} page(s)") +
+                              (claimed.Any(a => EnemyRoster.KindOf(a) == EnemyPageKind.Boss)
+                                  ? "; boss page " + string.Join(", ", claimed.Where(a => EnemyRoster.KindOf(a) == EnemyPageKind.Boss))
+                                  : string.Empty));
+        }
+    }
+
+    // ---------------------------------------------------------------- backgrounds
+
+    /// <summary>
+    /// Reading the Backgrounds list out of the same catalog: the maps songs are played on, and the main
+    /// menu's own. As with the enemies, the rules are checked against hand-written paths and the real
+    /// catalog is only asked to produce a sane list — asserting counts against a file the game updates
+    /// would be a test that breaks on patch day for no fault of SkinForger's.
+    /// </summary>
+    private static void BackgroundRosterRules()
+    {
+        const string scenes = "Assets/Static Resources/Data/GameScenes/";
+        const string home = "Assets/Static Resources/UI/PnlHome/Backgrounds/";
+
+        Check("a map is a map",
+              BackgroundRoster.TryMap(scenes + "01/Environments/_prefab/scene_01.prefab", out string prefab) &&
+              prefab == "scene_01", prefab);
+        Check("a seasonal variant is its own background",
+              BackgroundRoster.TryMap(scenes + "05/Environments/_prefab/scene_05_christmas.prefab", out prefab) &&
+              prefab == "scene_05_christmas", prefab);
+        Check("a special chart's map is found even with no folder between",
+              BackgroundRoster.TryMap(scenes + "touhou_black/scene_touhou_black.prefab", out prefab) &&
+              prefab == "scene_touhou_black", prefab);
+        Check("the one map that breaks the naming is named outright",
+              BackgroundRoster.TryMap(scenes + "Dave/Enviroment/dave_game_main.prefab", out prefab) &&
+              prefab == BackgroundRoster.DaveMap, prefab);
+        Check("the hit-point ring is not scenery",
+              !BackgroundRoster.TryMap(scenes + "01/Environments/_prefab/HitPoints_01.prefab", out _));
+        Check("a scene effect is not scenery",
+              !BackgroundRoster.TryMap(scenes + "03/Environments/_prefab/03_fire.prefab", out _));
+        Check("the result panel is not scenery",
+              !BackgroundRoster.TryMap(scenes + "Dave/ResultPanel/dave_mmg_victory.prefab", out _));
+        Check("an enemy prefab is not scenery",
+              !BackgroundRoster.TryMap(scenes + "01/Nodes/0101/0101_boss.prefab", out _));
+
+        Check("a lobby is a main-menu background",
+              BackgroundRoster.TryHome(home + "BgMutown/bg_mutown_lobby.prefab", out prefab) &&
+              prefab == "bg_mutown_lobby", prefab);
+        Check("a lobby's own pieces are not backgrounds of their own",
+              !BackgroundRoster.TryHome(home + "BgOcean/bg_Ocean_Coral.prefab", out _) &&
+              !BackgroundRoster.TryHome(home + "BgOcean/bg_Ocean_fx.prefab", out _));
+        Check("a preview picture is not a background",
+              !BackgroundRoster.TryHome(home + "BgMutown/Imgs/bg_mutown_preview.png", out _));
+
+        Check("a map's folder reads as a map", BackgroundRoster.FolderNameOf("scene_01", false) == "BgMap01");
+        Check("a variant keeps the variant in its folder name",
+              BackgroundRoster.FolderNameOf("scene_05_christmas", false) == "BgMap05Christmas");
+        Check("the odd one out still gets a folder",
+              BackgroundRoster.FolderNameOf("dave_game_main", false) == "BgMapDaveGameMain");
+        Check("a lobby's folder says it is the main menu",
+              BackgroundRoster.FolderNameOf("bg_mutown_lobby", true) == "BgHomeMutown");
+        Check("a lobby's own capitals are kept",
+              BackgroundRoster.FolderNameOf("bg_Ocean_lobby", true) == "BgHomeOcean");
+
+        var list = BackgroundRoster.Parse(new[]
+        {
+            scenes + "01/Environments/_prefab/scene_01.prefab",
+            scenes + "01/Environments/_prefab/HitPoints_01.prefab",
+            scenes + "01/Nodes/0101/0101_boss.prefab",
+            home + "BgMutown/bg_mutown_lobby.prefab",
+            home + "BgMutown/Spines/main_bg_mutown.atlas.txt",
+            home + "BgOcean/bg_Ocean_fx.prefab",
+        });
+        Check("one map and one lobby come out of it", list.Count == 2, string.Join(" | ", list));
+        Check("the maps come before the main menu's", !list[0].Home && list[1].Home);
+        Check("each row knows its own position", list[0].Row == 0 && list[1].Row == 1);
+        Check("a map says it is a map", BackgroundRoster.DescriptionOf(list[0]).Contains("map"));
+        Check("a lobby says it is the main menu", BackgroundRoster.DescriptionOf(list[1]).Contains("main menu"));
+
+        string catalog = string.Empty;
+        for (DirectoryInfo? at = new(AppContext.BaseDirectory); at != null; at = at.Parent)
+        {
+            string candidate = Path.Combine(at.FullName, "MuseDash_Data", "StreamingAssets", "aa", "catalog.json");
+            if (File.Exists(candidate)) { catalog = candidate; break; }
+        }
+        if (catalog.Length == 0)
+        {
+            Console.WriteLine("  (the game's catalog.json was not found; the live reading was not checked)");
+            return;
+        }
+        List<BackgroundEntry> real = BackgroundRoster.Parse(CatalogPaths.AllIn(File.ReadAllText(catalog)));
+        Check("the game's own catalog yields backgrounds", real.Count > 0);
+        Check("it has maps and it has lobbies", real.Any(b => !b.Home) && real.Any(b => b.Home));
+        Check("no two backgrounds share a folder",
+              real.Select(b => b.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() == real.Count);
+        Check("no background folder collides with an enemy folder",
+              !real.Any(b => b.Name.StartsWith(EnemyRoster.FolderPrefix, StringComparison.OrdinalIgnoreCase) &&
+                             !b.Name.StartsWith(BackgroundRoster.FolderPrefix, StringComparison.Ordinal)));
+        Check("every folder name is usable on Windows",
+              real.All(b => b.Name == MainLayout.SafeFileName(b.Name)));
+        Console.WriteLine($"  the game's catalog: {real.Count} background(s) — " +
+                          $"{real.Count(b => !b.Home)} map(s), {real.Count(b => b.Home)} main-menu");
+        foreach (BackgroundEntry entry in real)
+            Console.WriteLine($"    {entry.Name,-22} {entry.Prefab}");
+    }
+
+    /// <summary>
+    /// Cutting a packed page up and putting it back.
+    ///
+    /// The whole background feature rests on this being exact: the Dump crops each sprite out of the
+    /// game's page, and the replacement blits the author's pictures back into the same rectangles. If the
+    /// two disagree by one pixel or one row, a map comes apart in a way nobody can debug from a
+    /// screenshot. So the round trip is proved here on a page whose every pixel is known.
+    /// </summary>
+    private static void SpriteSheetRules()
+    {
+        const int width = 16, height = 12;
+        byte[] page = PixelMath.Transparent(width, height);
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+                Set(page, width, x, y, (byte)(x * 16), (byte)(y * 20), 7, 255);
+
+        var slots = new List<SpriteSlot>
+        {
+            new("cloud", new PixelRect(0, 0, 5, 4), 0),
+            new("lamp", new PixelRect(6, 3, 4, 7), 0),
+            new("sign", new PixelRect(11, 5, 5, 6), 180),
+        };
+
+        // Cut, exactly as the Dump does: crop, then turn the piece upright.
+        var cut = new Dictionary<string, (byte[] Pixels, int W, int H)>();
+        foreach (SpriteSlot slot in slots)
+        {
+            byte[] piece = PixelMath.Crop(page, width, height, slot.Rect);
+            int pieceWidth = slot.Rect.Width, pieceHeight = slot.Rect.Height;
+            if (slot.Rotation != 0)
+                piece = PixelMath.RotateClockwise(piece, pieceWidth, pieceHeight, 360 - slot.Rotation,
+                                                  out pieceWidth, out pieceHeight);
+            cut[slot.Name] = (piece, pieceWidth, pieceHeight);
+        }
+        Check("a cut piece is the size of its place on the page",
+              cut["lamp"].W == 4 && cut["lamp"].H == 7);
+        Check("a half-turned piece keeps its size", cut["sign"].W == 5 && cut["sign"].H == 6);
+
+        // Put back, exactly as the composer does: turn it the way the packer had it, then blit.
+        byte[] rebuilt = PixelMath.Transparent(width, height);
+        Buffer.BlockCopy(page, 0, rebuilt, 0, page.Length);
+        foreach (SpriteSlot slot in slots)
+        {
+            (byte[] pixels, int w, int h) = cut[slot.Name];
+            if (slot.Rotation != 0) pixels = PixelMath.RotateClockwise(pixels, w, h, slot.Rotation, out w, out h);
+            PixelMath.Blit(rebuilt, width, height, pixels, w, h, slot.Rect.X, slot.Rect.Y);
+        }
+        Check("cut up and put back is the page it started as", PixelMath.Same(page, rebuilt));
+
+        // One piece repainted must change ONLY its own rectangle.
+        byte[] painted = PixelMath.Transparent(width, height);
+        Buffer.BlockCopy(page, 0, painted, 0, page.Length);
+        byte[] red = PixelMath.Transparent(4, 7);
+        for (int i = 0; i < red.Length; i += PixelMath.BytesPerPixel) { red[i] = 255; red[i + 3] = 255; }
+        PixelMath.Blit(painted, width, height, red, 4, 7, 6, 3);
+        Check("a repainted piece lands where it belongs",
+              At(painted, width, 6, 3, 0) == 255 && At(painted, width, 9, 9, 0) == 255);
+        Check("the pixel beside it is the game's own",
+              At(painted, width, 5, 3, 0) == At(page, width, 5, 3, 0) &&
+              At(painted, width, 10, 3, 0) == At(page, width, 10, 3, 0));
+
+        // A drawing of the wrong size is scaled into the place it owns, never spilled over the neighbours.
+        byte[] big = PixelMath.Scale(red, 4, 7, 8, 14);
+        Check("scaling up gives the asked-for size", big.Length == PixelMath.BufferLength(8, 14));
+        byte[] backDown = PixelMath.Scale(big, 8, 14, 4, 7);
+        Check("and scaling back down is still the same solid colour",
+              At(backDown, 4, 0, 0, 0) == 255 && At(backDown, 4, 3, 6, 3) == 255);
+        Check("scaling to the same size changes nothing", PixelMath.Same(red, PixelMath.Scale(red, 4, 7, 4, 7)));
+
+        // The file the two halves agree through.
+        string text = SpriteSheet.TextOf("SpriteAtlasTexture-scene_05_christmas-2048x2048-fmt25",
+                                         width, height, slots);
+        SpriteSheet? read = SpriteSheet.Read(System.Text.Encoding.UTF8.GetBytes(text));
+        Check("the sheet reads back", read != null);
+        Check("with its page's name and size",
+              read!.Width == width && read.Height == height && read.Texture.Contains("christmas"));
+        List<SpriteSlot> back = read.Slots();
+        Check("and every slot, in a settled order", back.Count == 3 && back[0].Name == "cloud");
+        Check("a slot keeps its place and its turn",
+              back.Single(slot => slot.Name == "sign").Rect == new PixelRect(11, 5, 5, 6) &&
+              back.Single(slot => slot.Name == "sign").Rotation == 180);
+
+        Check("the page is recognised by name and size", read.Matches(
+            "SpriteAtlasTexture-scene_05_christmas-2048x2048-fmt25", width, height));
+        Check("a page of another size is another page", !read.Matches(
+            "SpriteAtlasTexture-scene_05_christmas-2048x2048-fmt25", width, height + 1));
+        Check("a page of another name is another page", !read.Matches("something else", width, height));
+        Check("a damaged file costs no exception and no sheet",
+              SpriteSheet.Read(System.Text.Encoding.UTF8.GetBytes("{ not json")) == null &&
+              SpriteSheet.Read(null) == null);
+        Check("only turns SkinForger can undo are accepted",
+              SpriteSheet.CanTurn(0) && SpriteSheet.CanTurn(180) && !SpriteSheet.CanTurn(-1));
+
+        // A sheet written by CORE, which has no reference to this assembly and builds the file by hand
+        // (Modules\SkinPackages\OtherSheetDump.cs, 2026-11-26). Analysis\sheet-schema-parity.py checks the
+        // two sides spell the same field names; this checks that what Core actually writes PARSES, which
+        // a name check cannot see. System.Text.Json answers an unknown field with a default instead of an
+        // error, so a drift here looks like "the page was never replaced" and nothing else.
+        const string fromCore = """
+{
+  "texture": "SpriteAtlasTexture-ui_battle-2048x2048-fmt25",
+  "width": 2048,
+  "height": 2048,
+  "sprites": [
+    { "name": "BtnMenu", "x": 12, "y": 34, "width": 200, "height": 174, "rotation": 0 },
+    { "name": "base2", "x": 300, "y": 40, "width": 40, "height": 57, "rotation": 180 }
+  ]
+}
+""";
+        SpriteSheet? core = SpriteSheet.Read(System.Text.Encoding.UTF8.GetBytes(fromCore));
+        Check("a sheet Core wrote reads", core != null);
+        Check("with its page", core!.Matches("SpriteAtlasTexture-ui_battle-2048x2048-fmt25", 2048, 2048));
+        List<SpriteSlot> coreSlots = core.Slots();
+        Check("and both of its pieces, placed and turned",
+              coreSlots.Count == 2 &&
+              coreSlots.Single(slot => slot.Name == "BtnMenu").Rect == new PixelRect(12, 34, 200, 174) &&
+              coreSlots.Single(slot => slot.Name == "base2").Rotation == 180);
+    }
+
+    /// <summary>SavedBackground.json: keyed by folder name, so a new map cannot move a saved choice.</summary>
+    private static void BackgroundStoreRules()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "skinforger-bg-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var layout = new MainLayout(root);
+            layout.EnsureFolders();
+            var store = new NamedChoiceStore(layout, "SavedBackground.json");
+            Check("the file sits beside Saved.json",
+                  Path.GetDirectoryName(store.File) == layout.CreatorRoot, store.File);
+            Check("nothing chosen means the game's own art",
+                  store.Get("BgMap01") == SelectionStore.Original && store.Get(null) == SelectionStore.Original);
+
+            store.Set("BgMap01", 0);
+            store.Set("BgHomeMutown", 2);
+            var again = new NamedChoiceStore(layout, "SavedBackground.json");
+            again.Load();
+            Check("the choices read back", again.Get("BgMap01") == 0 && again.Get("BgHomeMutown") == 2);
+            Check("the name is matched however it is typed", again.Get("bgmap01") == 0);
+            Check("only the chosen ones are listed",
+                  again.Replaced().SequenceEqual(new[] { "BgHomeMutown", "BgMap01" }));
+
+            again.Set("BgMap01", SelectionStore.Original);
+            Check("one put back leaves the other", again.Replaced().SequenceEqual(new[] { "BgHomeMutown" }));
+            again.Clear();
+            Check("clearing puts everything back", !again.Replaced().Any());
+
+            File.WriteAllText(store.File, "{ not json at all");
+            var broken = new NamedChoiceStore(layout, "SavedBackground.json");
+            broken.Load();
+            Check("a damaged file loads as nothing chosen", broken.Count == 0);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    /// <summary>
+    /// The same test the export page applies: the PNG signature plus an IHDR chunk with a real size.
+    /// Kept in step with SkinForger.Core's SkinFolderScanner.IsPng deliberately — a folder it would call
+    /// "Broken Files" should be caught here, where the dump that wrote it is still in view.
+    /// </summary>
+    private static bool LooksLikePng(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            Span<byte> header = stackalloc byte[24];
+            if (stream.Read(header) != 24) return false;
+            ReadOnlySpan<byte> signature = stackalloc byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
+            if (!header[..8].SequenceEqual(signature)) return false;
+            if (header[12] != (byte)'I' || header[13] != (byte)'H' || header[14] != (byte)'D' || header[15] != (byte)'R')
+                return false;
+            int width = (header[16] << 24) | (header[17] << 16) | (header[18] << 8) | header[19];
+            int height = (header[20] << 24) | (header[21] << 16) | (header[22] << 8) | header[23];
+            return width > 0 && height > 0;
+        }
+        catch (IOException) { return false; }
+    }
+
+    /// <summary>SavedEnemy.json: the same frozen shape as the other two selection files.</summary>
+    private static void EnemyStoreRules()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "skinforger-enemy-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var layout = new MainLayout(root);
+            layout.EnsureFolders();
+            var store = new EnemyStore(layout);
+            Check("the file sits beside Saved.json",
+                  Path.GetDirectoryName(store.File) == layout.CreatorRoot &&
+                  Path.GetFileName(store.File) == EnemyStore.FileName, store.File);
+            Check("nothing chosen means the game's own art", store.Get(1) == SelectionStore.Original);
+
+            store.Set(1, 0);
+            store.Set(0, 3);
+            Check("the choices are written", File.Exists(store.File));
+
+            var again = new EnemyStore(layout);
+            again.Load();
+            Check("they read back", again.Get(1) == 0 && again.Get(0) == 3);
+            Check("only the chosen ones are listed", again.Replaced().SequenceEqual(new[] { 0, 1 }));
+
+            again.Set(1, SelectionStore.Original);
+            Check("one put back leaves the other", again.Replaced().SequenceEqual(new[] { 0 }));
+            again.Clear();
+            Check("clearing puts everything back", !again.Replaced().Any());
+
+            File.WriteAllText(store.File, "{ this is not json");
+            var broken = new EnemyStore(layout);
+            broken.Load();
+            Check("a damaged file loads as nothing chosen, never as an exception", broken.Count == 0);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
     }
 
     // ---------------------------------------------------------------- helpers

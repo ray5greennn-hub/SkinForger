@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text.Json;
 using Il2CppSpine;
 using SkinForger.R47.Core;
@@ -70,9 +70,10 @@ internal static class PartTransforms
         try
         {
             if (string.IsNullOrEmpty(regionPath)) return 0;
-            string json = Path.ChangeExtension(regionPath, ".json");
-            if (!global::SkinForger.SkinPackages.VirtualFiles.FileExists(json)) return 0;
-            using JsonDocument doc = JsonDocument.Parse(global::SkinForger.SkinPackages.VirtualFiles.ReadAllText(json));
+            // The sidecar, or this picture's entry in the folder's one anchors.json (2026-12-07).
+            string? record = global::SkinForger.SkinPackages.AnchorRecords.Text(regionPath);
+            if (record == null) return 0;
+            using JsonDocument doc = JsonDocument.Parse(record);
             // The Dump writes both "rotation" and "Rotate" (2026-11-16: the user edited "Rotate": 30 and nothing turned).
             // Both count (added together).
             double Read(string name)

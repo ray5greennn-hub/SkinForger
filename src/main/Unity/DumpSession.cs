@@ -1,4 +1,4 @@
-using Il2CppSpine;
+﻿using Il2CppSpine;
 using System.Linq;
 using MelonLoader;
 using SkinForger.Main.Pure;
@@ -33,7 +33,7 @@ public static class DumpSession
     /// what Core's DumpIsolation makes sure of on the old path).
     /// </summary>
     public static DumpResult Run(Skeleton? skeleton, Texture2D? atlasTexture, string costume, string atlas,
-        MainLayout layout, bool shadow = true)
+        MainLayout layout, bool shadow = true, bool flat = false)
     {
         using IDisposable scope = SkinForger.CharacterReplacement.ReplacementExecutionContext.Begin(preview: false, "dump");
 
@@ -95,7 +95,7 @@ public static class DumpSession
                          $"the texture is {atlasWidth}x{atlasHeight}");
 
         List<PlannedPart> planned = DumpPlan.ForAtlas(parts, pixels, atlasWidth, atlasHeight,
-            RegionGeometry.AnchorOf, (part, reason) => problems.Add($"{part.AttachmentName}: {reason}"));
+            RegionGeometry.AnchorOf, (part, reason) => problems.Add($"{part.AttachmentName}: {reason}"), flat);
 
         int written = 0;
         Directory.CreateDirectory(folder);
@@ -103,7 +103,12 @@ public static class DumpSession
         // The entries are collected here and written in a single pass at the end: hundreds of small files,
         // or hundreds of rewrites of one file, is the slowest thing a Dump can do.
         string atlasFolder = Path.Combine(folder, Path.GetDirectoryName(planned.Count > 0 ? planned[0].RelativePath : string.Empty) ?? string.Empty);
+        // A LOOSE PAGE is one of these too (2026-12-07, user: "我也希望只有一个json文件，因为这个是逐帧").
+        // char_1_cheer is 38 pictures of one girl cheering, which is frame-by-frame work whatever the page
+        // is called -- and the "_cat" name rule only ever fits a character's atlas, never a page nobody
+        // owns. One page, one folder, one anchors.json.
         bool oneFile = SkinFiles.Exists(Path.Combine(atlasFolder, FolderAnchorFile.FileName)) ||
+                       flat ||
                        DumpNaming.IsFrameByFrameAtlas(atlas) ||
                        (SkinForgerMod.FolderKeepsAnchorsInOneFile?.Invoke(atlasFolder) ?? false);
         var folderEntries = new List<(string Key, System.Text.Json.Nodes.JsonObject Entry)>();

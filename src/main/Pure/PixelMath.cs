@@ -154,6 +154,57 @@ public static class PixelMath
     }
 
     /// <summary>
+    /// The same picture at another size, sampled bilinearly.
+    ///
+    /// Used for one thing only: a picture that belongs in a fixed rectangle of a packed page
+    /// (<see cref="SpriteSheet"/>). Everywhere else in SkinForger a bigger drawing gets a bigger canvas
+    /// and the geometry is told about it; on a packed page there is nowhere to grow into, because the
+    /// neighbouring scenery is a few pixels away. Scaling is what is left, and saying so is better than
+    /// clipping the author's work without a word.
+    ///
+    /// Alpha is weighted the same as the colour channels. The pages this runs against are straight
+    /// (non-premultiplied) RGBA, which is what the Dump wrote and what the composer blits back.
+    /// </summary>
+    public static byte[] Scale(byte[] pixels, int width, int height, int toWidth, int toHeight)
+    {
+        CheckBuffer(pixels, width, height, nameof(pixels));
+        if (toWidth <= 0 || toHeight <= 0) throw new ArgumentOutOfRangeException(nameof(toWidth));
+        if (toWidth == width && toHeight == height) return (byte[])pixels.Clone();
+
+        byte[] result = Transparent(toWidth, toHeight);
+        // The half-pixel offsets put the samples in the middle of each target pixel, so a 2x scale is
+        // symmetrical rather than biased towards the top-left corner.
+        double acrossStep = (double)width / toWidth, downStep = (double)height / toHeight;
+        for (int y = 0; y < toHeight; y++)
+        {
+            double sourceY = (y + 0.5) * downStep - 0.5;
+            int y0 = (int)Math.Floor(sourceY);
+            double downMix = sourceY - y0;
+            int top = Math.Clamp(y0, 0, height - 1), bottom = Math.Clamp(y0 + 1, 0, height - 1);
+            for (int x = 0; x < toWidth; x++)
+            {
+                double sourceX = (x + 0.5) * acrossStep - 0.5;
+                int x0 = (int)Math.Floor(sourceX);
+                double acrossMix = sourceX - x0;
+                int left = Math.Clamp(x0, 0, width - 1), right = Math.Clamp(x0 + 1, 0, width - 1);
+
+                int topLeft = (top * width + left) * BytesPerPixel;
+                int topRight = (top * width + right) * BytesPerPixel;
+                int bottomLeft = (bottom * width + left) * BytesPerPixel;
+                int bottomRight = (bottom * width + right) * BytesPerPixel;
+                int into = (y * toWidth + x) * BytesPerPixel;
+                for (int channel = 0; channel < BytesPerPixel; channel++)
+                {
+                    double upper = pixels[topLeft + channel] + (pixels[topRight + channel] - pixels[topLeft + channel]) * acrossMix;
+                    double lower = pixels[bottomLeft + channel] + (pixels[bottomRight + channel] - pixels[bottomLeft + channel]) * acrossMix;
+                    result[into + channel] = (byte)Math.Clamp(Math.Round(upper + (lower - upper) * downMix), 0, 255);
+                }
+            }
+        }
+        return result;
+    }
+
+    /// <summary>
     /// Reverses the row order: the one step between Unity's bottom-up pixel buffers and the top-left
     /// convention SkinForger writes to disk. The Unity side converts Color32 to bytes and calls this, so
     /// the flip itself exists once and is checked here.

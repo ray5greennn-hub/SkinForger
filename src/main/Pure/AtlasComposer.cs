@@ -49,15 +49,43 @@ public static class AtlasComposer
     public const int Padding = 2;
 
     /// <summary>
-    /// Places every replacement under the original atlas. The result's height grows as needed (to a multiple
-    /// of four, which keeps the texture friendly to upload); an image wider than the atlas is refused rather
-    /// than squeezed.
+    /// How wide the atlas may become. Growing sideways is for the handful of parts that are wider than
+    /// their own page; a request past this is a mistake, not a drawing, and is refused.
+    /// </summary>
+    public const int WidestAtlas = 4096;
+
+    /// <summary>
+    /// Places every replacement under the original atlas. The result's height grows as needed (to a
+    /// multiple of four, which keeps the texture friendly to upload).
+    ///
+    /// The WIDTH grows too, but only when it has to (2026-11-26). A fresh rectangle is never stored
+    /// turned (rule 3), so a part the game packed sideways needs its full display width here -- and the
+    /// road notes' pages are 128 px wide while their A_body / B_body regions are 154 px across. Every one
+    /// of those was refused, which is a body that simply does not appear. Widening costs the untouched
+    /// regions a horizontal rebase, exactly as growing taller costs them a vertical one, and nothing
+    /// moves: the original pixels stay at the coordinates they had, only the denominators change.
+    ///
+    /// Almost every atlas keeps its width to the pixel, and when it does, nothing downstream changes at
+    /// all -- which is the point of only growing on demand.
     /// </summary>
     public static AtlasComposition Compose(byte[] original, int width, int height, IEnumerable<Replacement> replacements)
     {
         var placed = new List<PlacedReplacement>();
         var refused = new List<string>();
         var accepted = new List<(Replacement Item, PixelRect Rect)>();
+
+        // Work the width out before anything is placed, so the shelves are packed against the real one.
+        int fromWidth = width;   // the original pixels keep this stride; only the new buffer is wider
+        List<Replacement> items = replacements.ToList();
+        int widest = width;
+        foreach (Replacement item in items)
+        {
+            if (item.Width <= 0 || item.Height <= 0) continue;
+            int wanted = item.Width + Padding * 2;
+            if (wanted > WidestAtlas) continue;   // refused below, with its own reason
+            if (wanted > widest) widest = wanted;
+        }
+        width = Round4(widest);
 
         int shelfTop = height + Padding;       // the original atlas is never written to
         int shelfHeight = 0;
@@ -68,7 +96,7 @@ public static class AtlasComposer
         // Measured against the old Main on 2026-11-17: it grew Bassist's atlas to 512x7663 in twelve steps,
         // copying the whole thing again each time (EnsureAtlasCapacity, 257 ms). Here the size is worked out
         // first and the atlas is allocated once.
-        foreach (Replacement item in replacements
+        foreach (Replacement item in items
                      .OrderByDescending(r => r.Height)
                      .ThenBy(r => r.Identity, StringComparer.Ordinal))
         {
@@ -79,7 +107,8 @@ public static class AtlasComposer
             }
             if (item.Width + Padding * 2 > width)
             {
-                refused.Add($"{item.Identity}: {item.Width} px wide does not fit an atlas of {width}");
+                refused.Add($"{item.Identity}: {item.Width} px wide is past the widest atlas SkinForger " +
+                            $"will build ({WidestAtlas})");
                 continue;
             }
 
@@ -98,7 +127,7 @@ public static class AtlasComposer
 
         int newHeight = accepted.Count == 0 ? height : Round4(shelfTop + shelfHeight + Padding);
         byte[] pixels = PixelMath.Transparent(width, newHeight);
-        PixelMath.Blit(pixels, width, newHeight, original, width, height, 0, 0);
+        PixelMath.Blit(pixels, width, newHeight, original, fromWidth, height, 0, 0);
 
         foreach ((Replacement item, PixelRect rect) in accepted)
         {
@@ -123,6 +152,19 @@ public static class AtlasComposer
         float v = (atlasHeight - rect.Y) / (float)atlasHeight;            // top edge
         float v2 = (atlasHeight - rect.Bottom) / (float)atlasHeight;      // bottom edge
         return new PlacedReplacement(identity, rect, u, v, u2, v2);
+    }
+
+    /// <summary>
+    /// The same, sideways: where a region's left and right edges are after the atlas grew WIDER.
+    ///
+    /// Simpler than the vertical one because both agree on where zero is. A u is a fraction measured
+    /// from the left edge, the left edge did not move, so only what it is a fraction OF has changed.
+    /// </summary>
+    public static (float U, float U2) RebaseAcross(float u, float u2, int oldWidth, int newWidth)
+    {
+        if (oldWidth <= 0 || newWidth <= 0 || oldWidth == newWidth) return (u, u2);
+        float scale = oldWidth / (float)newWidth;
+        return (u * scale, u2 * scale);
     }
 
     /// <summary>

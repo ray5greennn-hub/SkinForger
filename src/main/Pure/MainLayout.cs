@@ -61,11 +61,18 @@ public sealed class MainLayout
     /// Folder names that must never be treated as a costume: SkinForger's own working folders and the mount
     /// point of the Skin Library. Main refuses resource paths containing "atlas", "cache" or "backup", and
     /// Core mounts packages under Skins\sfpkg-library — neither is a character.
+    ///
+    /// Other and Cursor are here for a different reason: they are real folders under Images that hold
+    /// pictures belonging to NO costume (the warning screens and UI panels; the mouse pointer). Without
+    /// this they were listed as costumes — and since no character is called Other or Cursor, they could
+    /// never be selected either, so the row was pure noise in a contract field Core reads.
     /// </summary>
     public static bool IsReservedFolderName(string? name) =>
         !string.IsNullOrWhiteSpace(name) &&
         (name!.StartsWith("sfpkg-", StringComparison.OrdinalIgnoreCase) ||
          name.Equals("replaced", StringComparison.OrdinalIgnoreCase) ||
+         name.Equals("Other", StringComparison.OrdinalIgnoreCase) ||
+         name.Equals("Cursor", StringComparison.OrdinalIgnoreCase) ||
          name.Equals("UserData", StringComparison.OrdinalIgnoreCase) ||
          name.Contains("atlas", StringComparison.OrdinalIgnoreCase) ||
          name.Contains("cache", StringComparison.OrdinalIgnoreCase) ||

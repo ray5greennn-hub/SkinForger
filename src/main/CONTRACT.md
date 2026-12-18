@@ -3,18 +3,15 @@
 > 这份文件是**规格书**，不是设计稿。它记录"SkinForger.Core 已经依赖了什么"，新 Main 必须一一对上，
 > 换 DLL 时 Core 才不需要改一行。
 >
-> 来源：Core 模块里 Harmony 补丁的挂点和模块注释（这些注释当初是用 Cecil 读旧 Main 的 IL 反推出来的，
-> 由作者本人写下）。**不是**从旧 DLL 的反编译里抄来的实现 —— 那是洁净室禁区。
->
-> **状态（2026-11-22）**：迁移已完成，`src/main/` 就是满足这份契约的授权 Main，正在分发中。
-> 下文里凡是写「切换前 / 阶段 6 / 旧 Main 仍在部署」的地方，都是迁移期间写下的，留作记录。
+> 来源：Core 模块里 Harmony 补丁的挂点和模块注释（这些注释当初是用 Cecil 读 Main 的 IL 反推出来的，
+> 由作者本人写下）。**不是**从 `reference/decompiled-current-mod/` 抄来的实现。
 
 ## 1. 类型身份（硬约束）
 
 | 项 | 值 | 为什么 |
 |---|---|---|
 | 类型全名 | `SkinForger.SkinForgerMod` | Core 用 `AccessTools.TypeByName` 按名字找它，48 处 |
-| 程序集名 | `SkinForger.Melon` | Core 按**类型名**绑定，但 Host 有一处按程序集名的加载检查（`IsMainBound` 找的就是叫 `SkinForger.Melon` 且引用了 Core 的那个程序集），所以**最终保留了原名** |
+| 程序集名 | `SkinForger.Main`（原为 `SkinForger.Melon`） | Core 按**类型名**绑定，不按程序集名，所以可以改。唯一例外：Host 里有 1 处 `"SkinForger.Melon.dll"` / `"SkinForger.Melon"` 的加载检查，切换时要一起改 |
 | MelonInfo 名称 | `SkinForger` | 日志前缀和玩家看到的名字 |
 
 ## 2. 被 Core 钩住的方法（25 个，约 112 处引用）
@@ -91,13 +88,10 @@
 
 ### 为什么现在不删那两个加速器
 
-2.2 判定 `AtlasBuildAccelerator`（500 行）和 `GameplayAtlasWarmReuse`（978 行）应当删除 ——
-它们补的是旧 Main 的短板（发热、重载慢）。迁移期间不能删：同一份 Core.dll 被新旧两个 Main 共用，
-删了会让当时的环境直接退化。
-
-**现在（2026-11-22）**：授权 Main 自己合成图集，这两个模块在启动时会自报
-"not needed: the authored Main composes the atlas itself" 并自我禁用 —— 这个行为本来就是正确的，
-所以留着也不花代价。要不要真删，是以后的事。
+2.2 判定 `AtlasBuildAccelerator`（500 行）和 `GameplayAtlasWarmReuse`（978 行）应当删除，但
+**旧 Main 仍是部署中的那一个**，同一份 Core.dll 两边共用。现在删会让玩家当前的环境直接退化
+（发热与重载慢正是它们在补的短板）。所以：**删除推迟到阶段 6 切换完成后**，B 路线期间它们保持
+"缺契约就自我禁用"的现状——那个行为本来就是正确的。
 
 ## 2.1.2 四个装载缝（B2，2026-11-18）
 
@@ -173,7 +167,7 @@ string path)`——"把这份选择写进这个文件"。FastReload 和 DumpIsol
 
 ## 3. Main 里内嵌的运行时类型（12 个）
 
-Core 也按名字找这些类型。**其中 11 个已经有授权源码**（私有开发目录 里的 `Runtime\` 目录），
+Core 也按名字找这些类型。**其中 11 个已经有授权源码**（`SkinForger_Source` 里的 `Runtime\` 目录），
 新 Main 直接把它们编译进来即可，不需要重写：
 
 | 类型 | 源码位置 |

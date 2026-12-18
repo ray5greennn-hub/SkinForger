@@ -42,6 +42,9 @@ internal sealed class LabelFix
     /// <summary>Pixels to move the label by. Positive = up.</summary>
     [JsonPropertyName("moveUp")] public float MoveUp { get; set; }
 
+    /// <summary>Pixels to move the label sideways. Positive = right. (2026-11-27: a label sitting under a key icon.)</summary>
+    [JsonPropertyName("moveRight")] public float MoveRight { get; set; }
+
     /// <summary>Multiplies the font size. 0.9 = nine tenths of the size the game uses. 1 = leave it.</summary>
     [JsonPropertyName("sizeScale")] public float SizeScale { get; set; } = 1f;
 
@@ -159,11 +162,12 @@ internal static class LabelFixes
             if (fix.IgnoreMask) text.maskable = false;
             if (fix.NeverCut) text.verticalOverflow = VerticalWrapMode.Overflow;
             Grow(rect, fix.ExtraHeight);
-            if (Math.Abs(fix.MoveUp) > 0.01f) rect.anchoredPosition = new Vector2(rect.anchoredPosition.x, rect.anchoredPosition.y + fix.MoveUp);
+            if (Math.Abs(fix.MoveUp) > 0.01f || Math.Abs(fix.MoveRight) > 0.01f)
+                rect.anchoredPosition = new Vector2(rect.anchoredPosition.x + fix.MoveRight, rect.anchoredPosition.y + fix.MoveUp);
             if (fix.SizeScale > 0.01f && Math.Abs(fix.SizeScale - 1f) > 0.001f)
                 text.fontSize = Math.Max(1, (int)Math.Round(text.fontSize * fix.SizeScale));
 
-            Report(content, path, $"Text box {sizeBefore.y:0.#}->{rect.sizeDelta.y:0.#} pos {posBefore.y:0.#}->{rect.anchoredPosition.y:0.#} " +
+            Report(content, path, $"Text box {sizeBefore.y:0.#}->{rect.sizeDelta.y:0.#} pos {posBefore.x:0.#},{posBefore.y:0.#}->{rect.anchoredPosition.x:0.#},{rect.anchoredPosition.y:0.#} " +
                                   $"size {sizeFontBefore}->{text.fontSize} neverCut={fix.NeverCut} ignoreMask={fix.IgnoreMask}");
         }
         catch (Exception) { }
@@ -189,10 +193,11 @@ internal static class LabelFixes
             if (fix.IgnoreMask) text.maskable = false;
             if (fix.NeverCut) text.overflowMode = TextOverflowModes.Overflow;
             Grow(rect, fix.ExtraHeight);
-            if (Math.Abs(fix.MoveUp) > 0.01f) rect.anchoredPosition = new Vector2(rect.anchoredPosition.x, rect.anchoredPosition.y + fix.MoveUp);
+            if (Math.Abs(fix.MoveUp) > 0.01f || Math.Abs(fix.MoveRight) > 0.01f)
+                rect.anchoredPosition = new Vector2(rect.anchoredPosition.x + fix.MoveRight, rect.anchoredPosition.y + fix.MoveUp);
             if (fix.SizeScale > 0.01f && Math.Abs(fix.SizeScale - 1f) > 0.001f) text.fontSize *= fix.SizeScale;
 
-            Report(content, path, $"TextMeshPro box {sizeBefore.y:0.#}->{rect.sizeDelta.y:0.#} pos {posBefore.y:0.#}->{rect.anchoredPosition.y:0.#} " +
+            Report(content, path, $"TextMeshPro box {sizeBefore.y:0.#}->{rect.sizeDelta.y:0.#} pos {posBefore.x:0.#},{posBefore.y:0.#}->{rect.anchoredPosition.x:0.#},{rect.anchoredPosition.y:0.#} " +
                                   $"size {sizeFontBefore:0.#}->{text.fontSize:0.#} neverCut={fix.NeverCut} ignoreMask={fix.IgnoreMask}");
         }
         catch (Exception) { }
@@ -251,6 +256,7 @@ internal static class LabelFixes
 //   ""neverCut"":    true  -- the text may be drawn outside its own box instead of being cut off at it
 //   ""extraHeight"": 40    -- make the box this many pixels taller (its middle stays put)
 //   ""moveUp"":      10    -- move the whole label up this many pixels (negative = down)
+//   ""moveRight"":   10    -- move the whole label right this many pixels (negative = left)
 //   ""sizeScale"":   0.9   -- nine tenths of the font size the game uses (1 = leave it alone)
 //
 // Every adjustment that finds its label writes a line in the MelonLoader log with the label's full path and the
@@ -258,7 +264,7 @@ internal static class LabelFixes
 //
 // Example (delete the // to use it):
 // [ { ""note"": """", ""text"": ""some words on screen"", ""ignoreMask"": true, ""neverCut"": true,
-//     ""extraHeight"": 0, ""moveUp"": 0, ""sizeScale"": 1 } ]
+//     ""extraHeight"": 0, ""moveUp"": 0, ""moveRight"": 0, ""sizeScale"": 1 } ]
 [
 ]";
 }

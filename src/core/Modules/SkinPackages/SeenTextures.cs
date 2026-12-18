@@ -218,6 +218,39 @@ internal static class SeenTextures
             string folder = Path.Combine(SkinForgerPaths.Creator, OtherFolder);
             Directory.CreateDirectory(folder);
             string stem = Safe(seen.Name);
+
+            // ---- small pictures instead of one big sheet (2026-11-26, user: "大图根本没法修改")
+            //
+            // Two kinds of picture in this list are not pictures at all, they are PAGES carrying dozens
+            // of drawings. Writing one out flat gives the creator a jigsaw they cannot edit, so each kind
+            // is cut by whoever knows where the cuts are:
+            //
+            //   a Spine page  -- the Main's costume Dump knows every part and its anchor, so the page is
+            //                    dumped into Images\<page>\ exactly as a character's is, and the Main's
+            //                    by-atlas lookup puts it back the same way;
+            //   a packed      -- every sprite on it knows its own rectangle, so it is cut here into
+            //   sprite page      Images\Other\<page>\ + sprites.json, which the Main paints back into a
+            //                    copy of the game's own page.
+            //
+            // Anything else -- a real single picture -- falls through to the flat PNG below, unchanged.
+            if (seen.Kind == Kind.Spine)
+            {
+                int parts = SkinForger.MainBridge.MainHost.TryDumpSpinePage(seen.Name);
+                if (parts >= 0)
+                {
+                    MelonLogger.Msg($"{Prefix} {seen.Name}: dumped as a Spine page, {parts} picture(s)");
+                    string where = "Images" + Pathsep + stem + Pathsep + stem + Pathsep;
+                    return parts > 0
+                        ? $"{seen.Name} is a Spine sheet, so it was cut into parts: {parts} picture(s) in {where} — edit them there, not here."
+                        : $"{seen.Name} is a Spine sheet and its parts are already in {where} (nothing overwritten).";
+                }
+            }
+
+            OtherSheetDump.Result sheet = OtherSheetDump.Cut(texture, folder, stem);
+            if (sheet.Cut)
+                return $"{seen.Name} is a packed page, so it was cut into small pictures: " +
+                       $"{sheet.Written} written, {sheet.Kept} kept, in Images{Pathsep}{OtherFolder}{Pathsep}{stem}{Pathsep}";
+
             string file = Path.Combine(folder, stem + ".png");
             bool had = File.Exists(file);
             if (!had && !CursorDump.WriteTexture(texture, file))
@@ -397,6 +430,9 @@ internal static class SeenTextures
     }
 
     internal const string OtherFolder = "Other";
+
+    /// <summary>Just the separator, so a folder path in a message needs no escaping to read.</summary>
+    private static readonly string Pathsep = Path.DirectorySeparatorChar.ToString();
 
     private static string Safe(string name)
     {

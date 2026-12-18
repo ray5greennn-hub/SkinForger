@@ -45,7 +45,7 @@ The 4 watchdog files (exe, dll, deps.json, runtimeconfig.json) are now a single 
 
 ## Update: Watchdog 2.0.0 (2026-11-14)
 
-Source: `src\Watchdog\Program.cs`. The v1 source is kept as `Program.v1.cs.bak`. Build output: `dist-2.0.0\`.
+Source: `SkinForger_Source\ProcessSessionCleanup\Watchdog\Program.cs`. The v1 source is kept as `Program.v1.cs.bak`. Build output: `dist-2.0.0\`.
 
 Previous single-file exe: `Backup_SkinForger_MuseDashWatchdog.1.x-singlefile.exe`.
 
@@ -100,7 +100,7 @@ SkinForger supports the Steam release only. Censored (hexie / 和谐) resources 
   - A Cecil hook check confirms that every prefix parameter and `__result` matches the Main signature.
   - An IL diff against Core 1.0 shows changes only in the new module, the module list and the 3 gated methods.
 - **Deployed Core SHA256:** 9A911AA69AD2A367C899775C5EB0F918E54D3390E5853AE00C0361BD5E65264F. Previous version: `Backup_SkinForger.Core.1.0.0.dll`.
-- **Existing hexie files:** the 30 files under SkinForger\Skins (Bunny Girl `*_hexie` attachments, plus their replaced copies) were moved to `私有归档`. Manifest entries are left in place and are ignored.
+- **Existing hexie files:** the 30 files under SkinForger\Skins (Bunny Girl `*_hexie` attachments, plus their replaced copies) were moved to `SkinForger_Source\HexieArchive-20261114\`. Manifest entries are left in place and are ignored.
 
 ## Update: HexieBlock 1.1.0 — censored Spine skins (2026-11-14)
 
@@ -127,4 +127,4 @@ SkinForger supports the Steam release only. Censored (hexie / 和谐) resources 
 With Muse Dash closed:
 
 1. Delete `Mods\SkinForger\*`.
-2. Copy back `Backup_Mods_SkinForger_before_merge\*` (23 files).
+2. Copy back `Backup_Mods_SkinForger_before_merge\*` (23 files, identical to SF_Test2).

@@ -32,7 +32,19 @@ internal static class SeenPanel
     private static Action? _pending;
     private static GUIStyle? _small, _name;
 
-    private const float Height = 190f;
+    private const float Height = 260f;
+
+    /// <summary>
+    /// The side of one row's mini preview, in pixels (2026-11-26, user: "新增一栏对应名字图片的迷你预览
+    /// 那样会更方便玩家找图片"). A name tells a creator nothing about which drawing it is; the picture
+    /// does, at a glance.
+    ///
+    /// Drawn with ScaleMode.ScaleToFit, so a 2048x1024 page and a 40x57 button both keep their shape
+    /// inside the same square. Nothing is read back and nothing is copied -- this is the GAME's own
+    /// texture handed straight to the GUI, which is why a page that is no longer loaded simply leaves
+    /// an empty square instead of costing anything.
+    /// </summary>
+    private const float Thumb = 34f;
 
     /// <summary>Not on screen this moment, and gone altogether.</summary>
     private static readonly Color Dim = new(0.62f, 0.62f, 0.62f), Faded = new(0.48f, 0.44f, 0.44f);
@@ -124,8 +136,9 @@ internal static class SeenPanel
 
             GUILayout.BeginHorizontal(Array.Empty<GUILayoutOption>());
             SeenTextures.Seen row = seen;
-            if (GUILayout.Button("Dump", GUILayout.Width(60f), GUILayout.Height(22f)))
+            if (GUILayout.Button("Dump", GUILayout.Width(60f), GUILayout.Height(Thumb)))
                 _pending = () => _status = SeenTextures.Dump(row);
+            Preview(seen);
             GUI.contentColor = seen.Gone ? Faded : Tint(seen.Kind);
             GUILayout.Label(Label(seen.Kind), _small!, GUILayout.Width(74f));
             GUI.contentColor = seen.Gone ? Faded : here ? content : Dim;
@@ -155,6 +168,33 @@ internal static class SeenPanel
         GUI.contentColor = new Color(0.62f, 0.62f, 0.62f);
         GUILayout.Label("Newest first. A dimmed name is not on screen right now; it can usually still be dumped, and only turns grey-red once a Dump has found it unloaded. Pictures land in SkinCreator\\Images\\Other and nothing you have edited is overwritten.", _small!, Array.Empty<GUILayoutOption>());
         GUI.contentColor = content;
+    }
+
+    /// <summary>
+    /// One row's mini preview: the picture itself, scaled to fit a small square.
+    ///
+    /// Only on Repaint. IMGUI calls this method twice a frame and the two passes must agree about the
+    /// layout, so the rectangle is reserved in both and painted in one -- the same rule the rest of this
+    /// window follows by deferring its clicks.
+    ///
+    /// A picture the game has unloaded leaves the square empty rather than throwing: a destroyed Unity
+    /// object still has a pointer, so only Unity's own implicit bool can tell, and GUI.DrawTexture on
+    /// one of those takes the whole window down with it.
+    /// </summary>
+    private static void Preview(SeenTextures.Seen seen)
+    {
+        Rect box = GUILayoutUtility.GetRect(Thumb, Thumb, GUILayout.Width(Thumb), GUILayout.Height(Thumb));
+        if (Event.current == null || Event.current.type != EventType.Repaint) return;
+        Texture2D? picture = seen.Texture;
+        try
+        {
+            if (picture == null || picture.Pointer == IntPtr.Zero || !(UnityEngine.Object)picture) return;
+            Color was = GUI.color;
+            if (seen.Gone) GUI.color = new Color(1f, 1f, 1f, 0.45f);
+            GUI.DrawTexture(box, picture, ScaleMode.ScaleToFit, alphaBlend: true);
+            GUI.color = was;
+        }
+        catch (Exception) { /* a texture mid-unload: an empty square says as much as a crash would not */ }
     }
 
     private static bool Wanted(SeenTextures.Kind kind) => kind switch

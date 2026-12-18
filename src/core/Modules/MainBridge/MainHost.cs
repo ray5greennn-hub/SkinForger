@@ -171,6 +171,30 @@ public static class MainHost
         }
     }
 
+    /// <summary>
+    /// Dumps one Spine atlas page that belongs to no costume, into Images\&lt;page&gt;\ (2026-11-26).
+    ///
+    /// Returns how many pictures were written, or -1 for both "this Main does not offer it" and "nothing
+    /// on screen draws that page" — the caller treats the two the same way, by writing the flat picture
+    /// it always wrote.
+    /// </summary>
+    public static int TryDumpSpinePage(string textureName)
+    {
+        Resolve();
+        if (_host == null) return -1;
+        try
+        {
+            MethodInfo? method = AccessTools.DeclaredMethod(_host, "DumpSpinePage", new[] { typeof(string) });
+            if (method == null) return -1;   // the legacy Main: it never had loose pages
+            return method.Invoke(null, new object[] { textureName }) is int written ? written : -1;
+        }
+        catch (Exception exception)
+        {
+            MelonLogger.Warning($"{Prefix} DumpSpinePage({textureName}): {exception.GetBaseException().Message}");
+            return -1;
+        }
+    }
+
     /// <summary>A one-parameter static method taking a Texture2D, or null.</summary>
     private static MethodInfo? Single(Type type, string name) =>
         type.GetMethods(Statics).FirstOrDefault(m =>

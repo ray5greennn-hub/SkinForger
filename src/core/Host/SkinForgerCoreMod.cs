@@ -126,9 +126,37 @@ public sealed class SkinForgerCoreMod : MelonMod
             Start(module, name);
         }
         MelonLogger.Msg($"{Prefix} ready version=1.3.0 modules={Active.Count}/{Modules.Length + 1}");
+        SayStartupCost();
+    }
+
+    /// <summary>What each module's start cost, in milliseconds. See <see cref="SayStartupCost"/>.</summary>
+    private static readonly List<(string Name, double Ms)> StartCosts = new();
+
+    /// <summary>
+    /// One line saying what the player waited for before the game could start, module by module.
+    ///
+    /// 2026-11-29: the launch took "十几秒" and the only way to see whose seconds those were was to read
+    /// the gaps between log lines -- which blames whichever module happens to log last. Each module is
+    /// timed instead, so the slow one names itself.
+    /// </summary>
+    private static void SayStartupCost()
+    {
+        if (StartCosts.Count == 0) return;
+        double total = StartCosts.Sum(entry => entry.Ms);
+        MelonLogger.Msg($"{Prefix} start-up cost {total:0} ms in all: " +
+                        string.Join(", ", StartCosts.OrderByDescending(entry => entry.Ms)
+                            .Select(entry => $"{entry.Name} {entry.Ms:0}")));
+        StartCosts.Clear();
     }
 
     private static void Start(SfModule module, string name)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        try { StartCore(module, name); }
+        finally { StartCosts.Add((name, clock.Elapsed.TotalMilliseconds)); }
+    }
+
+    private static void StartCore(SfModule module, string name)
     {
         module.ModuleName = name;
         module.LoggerInstance = new MelonLogger.Instance(name);
@@ -144,21 +172,62 @@ public sealed class SkinForgerCoreMod : MelonMod
         }
     }
 
+    // ------------------------------------------------------------ what SkinForger costs every frame
+    //
+    // 2026-11-29: "the machine gets hot while Muse Dash runs". Heat is a budget question and nothing in
+    // the log held a budget: the per-frame work is spread over 18 modules, none of which can say what it
+    // costs. Every per-frame callback is timed here, by module, and the total is read out every 30 s
+    // together with the frame rate -- so "SkinForger uses 0.6 of each 16.7 ms frame" is a fact rather
+    // than a defence, and the module to attack names itself.
+    private static readonly Dictionary<string, long> FrameTicks = new(StringComparer.Ordinal);
+    private static long _everyFrame;
+    private static int _frames;
+    private static float _nextCostLine;
+
     private static void ForEach(string callback, Action<SfModule> action)
     {
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
         for (int i = 0; i < Active.Count; i++)
         {
             SfModule module = Active[i];
+            long before = System.Diagnostics.Stopwatch.GetTimestamp();
             try { action(module); }
             catch (Exception exception)
             {
                 if (CallbackFailures.Add(module.ModuleName + "|" + callback))
                     MelonLogger.Error($"{Prefix} {module.ModuleName}.{callback} threw (logged once): {exception}");
             }
+            long spent = System.Diagnostics.Stopwatch.GetTimestamp() - before;
+            FrameTicks[module.ModuleName] = FrameTicks.TryGetValue(module.ModuleName, out long had) ? had + spent : spent;
         }
+        _everyFrame += System.Diagnostics.Stopwatch.GetTimestamp() - started;
     }
 
-    public override void OnUpdate() => ForEach(nameof(OnUpdate), m => m.OnUpdate());
+    /// <summary>Every 30 s: the frame rate, and the slice of each frame SkinForger.Core spends.</summary>
+    private static void SayFrameCost()
+    {
+        float now = UnityEngine.Time.realtimeSinceStartup;
+        if (_nextCostLine <= 0f) { _nextCostLine = now + 30f; return; }
+        if (now < _nextCostLine) return;
+        float window = 30f + (now - _nextCostLine);
+        _nextCostLine = now + 30f;
+        if (_frames <= 0) return;
+        double perFrame = _everyFrame / (double)System.Diagnostics.Stopwatch.Frequency * 1000.0 / _frames;
+        string worst = string.Join(", ", FrameTicks.OrderByDescending(entry => entry.Value).Take(5)
+            .Select(entry => $"{entry.Key} {entry.Value / (double)System.Diagnostics.Stopwatch.Frequency * 1000.0 / _frames:0.00}"));
+        MelonLogger.Msg($"{Prefix} {_frames / window:0} frames a second; SkinForger.Core spends {perFrame:0.00} ms " +
+                        $"of each one (the five dearest: {worst})");
+        FrameTicks.Clear();
+        _everyFrame = 0;
+        _frames = 0;
+    }
+
+    public override void OnUpdate()
+    {
+        ForEach(nameof(OnUpdate), m => m.OnUpdate());
+        _frames++;
+        SayFrameCost();
+    }
     public override void OnLateUpdate() => ForEach(nameof(OnLateUpdate), m => m.OnLateUpdate());
     public override void OnGUI() => ForEach(nameof(OnGUI), m => m.OnGUI());
     public override void OnSceneWasLoaded(int buildIndex, string sceneName) =>

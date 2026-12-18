@@ -1,4 +1,4 @@
-namespace SkinForger.SkinPackages;
+﻿namespace SkinForger.SkinPackages;
 
 /// <summary>
 /// Finds where an original image lies inside a bigger canvas (2026-11-16, "the anchor must not move when the canvas
@@ -34,6 +34,53 @@ public static class CanvasMatch
         // Both confident but different: the one that beats its centred score by more.
         double rc = colour.CentredScore > 0 ? colour.Score / colour.CentredScore : 1, rs = shape.CentredScore > 0 ? shape.Score / shape.CentredScore : 1;
         return rs < rc ? shape : colour;
+    }
+
+    /// <summary>
+    /// Lines the two drawings up by their INK instead of their canvases: the author's drawing's centre of ink
+    /// is put on the original's centre of ink. For a part that was REPAINTED -- bigger, different, by hand --
+    /// there is no original left inside the picture for <see cref="Find"/> to match, and "centred" then says
+    /// only that nothing was found. The ink says where the author's drawing actually is.
+    ///
+    /// 2026-12-07: Main's own placement has had this rung for a while (RuntimeAtlas, "lining the drawings up"),
+    /// and it is what lands the player's redrawn elfin parts. AutoAnchor did not, so for a repainted frame it
+    /// pinned the centred guess -- char_1_cheer's stand_rin frames, 143x80 of new room, pinned 71 to the left
+    /// of where the drawing is. Same convention as Find: pixels bottom-up, the answer in top-left coordinates.
+    /// </summary>
+    public static Result AlignByInk(byte[] original, int ow, int oh, byte[] canvas, int w, int h)
+    {
+        int centredLeft = (w - ow) / 2, centredTop = (h - oh) / 2;
+        var centred = new Result(centredLeft, centredTop, double.NaN, double.NaN, false, "no-ink");
+        if (ow <= 0 || oh <= 0 || w < ow || h < oh ||
+            original.Length < ow * oh * 4 || canvas.Length < w * h * 4) return centred;
+        if (!InkBox(original, ow, oh, out int ol, out int ob, out int or, out int ot)) return centred;
+        if (!InkBox(canvas, w, h, out int al, out int ab, out int ar, out int at)) return centred;
+
+        int left = (int)Math.Round((al + ar) / 2.0 - (ol + or) / 2.0, MidpointRounding.AwayFromZero);
+        int bottom = (int)Math.Round((ab + at) / 2.0 - (ob + ot) / 2.0, MidpointRounding.AwayFromZero);
+        left = Math.Clamp(left, 0, w - ow);
+        bottom = Math.Clamp(bottom, 0, h - oh);
+        return new Result(left, (h - oh) - bottom, 0.0, 0.0, true, "lined up by ink");
+    }
+
+    /// <summary>The box the visible pixels occupy, inclusive, in the image's own bottom-up rows.</summary>
+    private static bool InkBox(byte[] image, int w, int h, out int left, out int bottom, out int right, out int top)
+    {
+        left = bottom = int.MaxValue;
+        right = top = int.MinValue;
+        for (int y = 0; y < h; y++)
+        {
+            int at = y * w * 4 + 3;
+            for (int x = 0; x < w; x++, at += 4)
+            {
+                if (image[at] <= 8) continue;   // all but the faintest edge pixels
+                if (x < left) left = x;
+                if (x > right) right = x;
+                if (y < bottom) bottom = y;
+                if (y > top) top = y;
+            }
+        }
+        return right >= left && top >= bottom;
     }
 
     private static Result FindMode(byte[] original, int ow, int oh, byte[] canvas, int w, int h, bool shape)

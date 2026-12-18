@@ -47,6 +47,18 @@ EXPLAINED = {
         'superseded: the authored Main reads SkinForgeFpsLimiter.json itself (FpsLimiterSettings) and '
         'enforces the cap in OnUpdate (UpdateFpsLimiterGuard). Verified in game 2026-11-19: "frame cap 60".',
 }
+# An entry point the Main HANDS OVER to a later moment instead of calling at start-up: the Main calls the
+# replacement named here, and the runtime itself calls the entry point the first time it is needed. Both
+# halves are checked below -- if either one is missing the entry point counts as dead, as it should, so
+# this is a different shape of start rather than a pardon.
+# 2026-11-29: ReplacedBackup.Initialize walks and hashes the player's whole Images tree (3078 files, 1.9 s)
+# and it only has to have happened by the time something WRITES. The Main calls Prepare at start-up and
+# ReplacedBackup.EnsureReady -- which every write, backup and Reload already goes through -- calls
+# Initialize there.
+DEFERRED = {
+    ('ReplacedBackup', 'Initialize'): 'Prepare',
+}
+
 TYPE = re.compile(r'\b(?:public|internal)\s+(?:static\s+|sealed\s+|partial\s+)*class\s+(\w+)')
 SKIP_DIRS = ('obj', 'bin', 'Build', 'Tests', 'Analysis', 'Audit', 'JitAudit')
 
@@ -96,7 +108,9 @@ def main():
                     # Called as Owner.Entry(, or through a using-shortened name in the Main's own code.
                     pattern = re.compile(r'(?:\b' + re.escape(owner) + r'\s*\.\s*)' + re.escape(entry) + r'\s*\(')
                     row = (feature, owner, entry)
-                    if pattern.search(code):
+                    handover = DEFERRED.get((owner, entry))
+                    started_later = bool(handover) and bool(re.search(owner + r'\s*\.\s*' + handover + r'\s*\(', code)) and bool(re.search(r'(?<![.\w])' + entry + r'\s*\(', source))
+                    if pattern.search(code) or started_later:
                         called.append(row)
                     elif (owner, entry) in EXPLAINED:
                         explained.append(row)

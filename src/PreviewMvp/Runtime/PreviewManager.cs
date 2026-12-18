@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -64,6 +64,41 @@ public static class PreviewManager
     private static GameObject? _cameraRoot;
     private static SkeletonRenderer? _skeletonRenderer;
     private static SkeletonMecanim? _skeletonMecanim;
+    /// <summary>
+    /// The animation this window is playing itself, when nothing in the clone will play it for us.
+    ///
+    /// 2026-12-17 (user: "preview 的每个动作都是一样的待机"): the animation row is built from the
+    /// SKELETON's data -- every clip Spine knows -- while a Mecanim clone is played by asking its Unity
+    /// Animator for a STATE of that name. The two are different lists. Muse Dash's show prefabs do not
+    /// carry a state per Spine animation, so Animator.Play found nothing, said nothing, and left the
+    /// Animator in whatever state it starts in: every pick in the list showed the same idle.
+    ///
+    /// A preview does not need Mecanim. The skeleton, the clip and the clock are all right here, so the
+    /// window drives the pose itself -- the same thing SkeletonAnimation does, and it speaks the names the
+    /// list is made of.
+    /// </summary>
+    private static Il2CppSpine.Animation? _clip;
+    private static float _clipTime;
+    private static bool _ownDriver;
+    private static int _poseProbesLeft;
+    private static float _poseProbeAt;
+    private static double _poseLeftBehind;
+    /// <summary>
+    /// The clone when it is Spine's OWN animation component rather than a Mecanim one.
+    ///
+    /// 2026-11-29: the Preview refused every character whose gameplay object is not a SkeletonMecanim --
+    /// "Gameplay renderer type is not SkeletonMecanim", which is what the player saw as Racer / Battle
+    /// being unavailable. Muse Dash uses both: most characters are driven by a Unity Animator, and some
+    /// objects are driven by Spine's own AnimationState. Both are SkeletonRenderers, so everything else
+    /// in here (the skin, the atlas, the camera, the frame row) works the same; only "play this clip" and
+    /// "change the speed" are asked of a different object.
+    ///
+    /// The NAME matters as much as the field: SkinForger.Core looks for exactly "_skeletonAnimation"
+    /// (PreviewEnhancements.Animation, PreviewFrames) and falls back to _skeletonRenderer when it is
+    /// absent. Until today it was always absent, and the two features that need Spine's own AnimationState
+    /// -- stepping one frame at a time, and fitting the camera to a whole animation -- quietly did nothing.
+    /// </summary>
+    private static SkeletonAnimation? _skeletonAnimation;
     private static Animator? _animator;
     private static Camera? _camera;
     private static RenderTexture? _renderTexture;
@@ -331,10 +366,17 @@ public static class PreviewManager
             _skeletonRenderer = SelectPrimaryRenderer(_previewRoot);
             if (_skeletonRenderer == null) throw new InvalidOperationException("Gameplay prefab clone has no SkeletonRenderer");
             _skeletonMecanim = ((Il2CppObjectBase)_skeletonRenderer).TryCast<SkeletonMecanim>();
-            if (_skeletonMecanim == null)
-                throw new InvalidOperationException("Gameplay renderer type is not SkeletonMecanim: " + _skeletonRenderer.GetType().FullName);
-            _animator = _previewRoot.GetComponentInChildren<Animator>(true);
-            if (_animator == null) throw new InvalidOperationException("Gameplay prefab clone has no Animator");
+            _skeletonAnimation = ((Il2CppObjectBase)_skeletonRenderer).TryCast<SkeletonAnimation>();
+            if (_skeletonMecanim != null)
+            {
+                _animator = _previewRoot.GetComponentInChildren<Animator>(true);
+                if (_animator == null) throw new InvalidOperationException("Gameplay prefab clone has no Animator");
+            }
+            _ownDriver = false;
+            _clip = null;
+            _clipTime = 0f;
+            if (_skeletonAnimation == null && _animator == null)
+                Log("this object has no animation driver of its own; the window plays the clip itself");
             DisableGameplayBehaviours(_previewRoot, _skeletonRenderer);
             ProfileEnd("build.bind_gameplay_components", step);
 
@@ -872,14 +914,214 @@ public static class PreviewManager
 
     private static void PlaySelected(bool restart)
     {
-        if (_animator == null || _animationIndex < 0 || _animationIndex >= Animations.Count) return;
-        if (restart)
+        if (_animationIndex < 0 || _animationIndex >= Animations.Count) return;
+        string clip = Animations[_animationIndex];
+        // Spine's own driver is asked by name against the very data this list was built from, so it is
+        // always right. A Unity Animator is asked for a STATE of that name, which is a different list: when
+        // the controller has no such state, Play does nothing at all and says nothing, and the clone stays
+        // in the state it starts in -- which is how every pick in the list came to show the same idle
+        // (2026-12-17). Ask the Animator whether it knows this clip, and play it here when it does not.
+        if (_skeletonAnimation == null && (_animator == null || !AnimatorKnows(clip)))
         {
-            _animator.Play(Animations[_animationIndex], 0, 0f);
-            _animator.Update(0f);
+            SkeletonData? data = _skeletonRenderer?.Skeleton?.data;
+            Il2CppSpine.Animation? found = data?.FindAnimation(clip);
+            if (found == null)
+            {
+                Log("the skeleton has no animation called \"" + clip + "\"");
+                return;
+            }
+            if (!_ownDriver && _animator != null && _animator.Pointer != IntPtr.Zero)
+            {
+                _animator.enabled = false;   // it would write its own state over ours every frame
+                Log("the Animator's controller has no state for \"" + clip + "\" (the row lists the " +
+                    "SKELETON's animations); the window plays the clip itself from here on");
+                // 2026-12-17, second round (user: "角色表情会动了，但是大部分贴图都是静态的"):
+                // turning the Animator off is not enough. SkeletonMecanim still runs every frame, and its
+                // translator "clears the previous animation" by applying it backwards (MixBlend.Setup,
+                // MixDirection.Out) -- which puts the BONES back where the setup pose has them while the
+                // attachment swaps we wrote survive. That is exactly "the face moves, the pictures do not".
+                // Nothing is being translated any more, so there is nothing to clear either.
+                StopMecanimFromUndoingThePose();
+                try
+                {
+                    // 2026-12-18, third round. The probe said it plainly: every frame the bones were back
+                    // at the same number (13471.393) before we wrote anything. A DISABLED Animator still
+                    // reports the clips of the state it stopped in, and SkeletonMecanim keeps translating
+                    // them onto the skeleton at a frozen time -- a constant pose, written after us. Taking
+                    // the controller away leaves it nothing to translate.
+                    _animator.runtimeAnimatorController = null;
+                    Log("the Animator's controller has been taken off the clone, so Mecanim has nothing " +
+                        "left to translate onto the skeleton");
+                }
+                catch (Exception exception)
+                {
+                    Log("the Animator's controller could not be taken off (" +
+                        exception.GetBaseException().Message + ")");
+                }
+                _poseProbesLeft = 5;
+                _poseProbeAt = 0f;
+                _poseLeftBehind = double.NaN;
+            }
+            _ownDriver = true;
+            _clip = found;
+            if (restart) _clipTime = 0f;
+            _paused = false;
+            ApplyOwnClip();   // the picture changes on this click, not on the next frame
+            return;
         }
-        _paused = false;
-        _animator.speed = SpeedValue(_speedIndex);
+        if (_animator != null)
+        {
+            if (restart)
+            {
+                _animator.Play(clip, 0, 0f);
+                _animator.Update(0f);
+            }
+            _paused = false;
+            SetPlaybackSpeed(SpeedValue(_speedIndex));
+            return;
+        }
+        if (_skeletonAnimation != null)
+        {
+            // Spine's own driver: the clip is set on track 0 and the speed is the component's timeScale.
+            if (restart) _skeletonAnimation.AnimationState?.SetAnimation(0, clip, _loop);
+            _paused = false;
+            SetPlaybackSpeed(SpeedValue(_speedIndex));
+        }
+    }
+
+    /// <summary>
+    /// One frame of the clip this window plays itself. Called from the host's OnUpdate, so the pose is
+    /// written before anything draws it.
+    /// </summary>
+    public static void Tick()
+    {
+        if (!_open || !_ownDriver || _clip == null || _paused) return;
+        try
+        {
+            float speed = SpeedValue(_speedIndex);
+            if (speed <= 0f) return;
+            _clipTime += Time.deltaTime * speed;
+            float duration = Math.Max(0.0001f, _clip.Duration);
+            if (_clipTime > duration) _clipTime = _loop ? _clipTime % duration : duration;
+            bool probe = _poseProbesLeft > 0 && Time.realtimeSinceStartup - _poseProbeAt > 1f;
+            Skeleton? skeleton = _skeletonRenderer?.Skeleton;
+            double found = probe && skeleton != null ? PoseSum(skeleton) : 0.0;
+            ApplyOwnClip();
+            if (probe && skeleton != null)
+            {
+                _poseProbesLeft--;
+                _poseProbeAt = Time.realtimeSinceStartup;
+                double now = PoseSum(skeleton);
+                string verdict = double.IsNaN(_poseLeftBehind) ? "first look"
+                    : Math.Abs(found - _poseLeftBehind) < 0.001 ? "ours was still there"
+                    : "SOMETHING ELSE MOVED THE BONES between frames";
+                Log("pose probe: left behind " + _poseLeftBehind.ToString("0.###") + ", found " +
+                    found.ToString("0.###") + ", now " + now.ToString("0.###") + " -- " + verdict);
+                _poseLeftBehind = now;
+            }
+        }
+        catch (Exception exception)
+        {
+            Log("the clip could not be played (" + exception.GetBaseException().Message + "); it is left where it is");
+            _clip = null;
+        }
+    }
+
+    /// <summary>
+    /// Keeps SkeletonMecanim's translator from undoing the pose this window writes. With the Animator off
+    /// there is no Mecanim animation left to clear, and clearing it is what flattens the bones.
+    /// </summary>
+    private static void StopMecanimFromUndoingThePose()
+    {
+        try
+        {
+            if (_skeletonMecanim == null || _skeletonMecanim.Pointer == IntPtr.Zero) return;
+            var translator = _skeletonMecanim.Translator;
+            if (translator == null || translator.Pointer == IntPtr.Zero)
+            {
+                Log("this Mecanim clone has no translator to stand down");
+                return;
+            }
+            translator.autoReset = false;
+            Log("Mecanim's translator will no longer undo the pose (autoReset off)");
+        }
+        catch (Exception exception)
+        {
+            Log("Mecanim's translator could not be stood down (" + exception.GetBaseException().Message + ")");
+        }
+    }
+
+    /// <summary>
+    /// One number for the whole pose, so the log can say whether anything else moved the bones between
+    /// our frames. Logged a handful of times after a takeover and then never again.
+    /// </summary>
+    private static double PoseSum(Skeleton skeleton)
+    {
+        double sum = 0.0;
+        var bones = skeleton.Bones;
+        for (int i = 0; bones != null && i < bones.Count; i++)
+        {
+            Bone bone = bones.Items[i];
+            if (bone == null || bone.Pointer == IntPtr.Zero) continue;
+            sum += bone.Rotation + bone.X * 0.01 + bone.Y * 0.001 + bone.scaleX * 100.0;
+        }
+        return sum;
+    }
+
+    /// <summary>Whether this clone's Animator has a state of this name, which is what Play needs.</summary>
+    private static bool AnimatorKnows(string clip)
+    {
+        try
+        {
+            if (_animator == null || _animator.Pointer == IntPtr.Zero || !_animator.enabled) return false;
+            if (_animator.runtimeAnimatorController == null) return false;
+            return _animator.HasState(0, Animator.StringToHash(clip));
+        }
+        catch (Exception) { return false; }
+    }
+
+    /// <summary>
+    /// The pose, written again once every frame has had its say, and the mesh rebuilt from it.
+    ///
+    /// Belt and braces for the same 2026-12-18 bug: Unity gives no order between the host's per-frame call
+    /// and SkeletonMecanim's own, so writing the pose only in OnUpdate can be undone before it is drawn.
+    /// This runs in the LateUpdate phase, after every Update, and asks the renderer to build the mesh now,
+    /// so what reaches the screen is this pose whichever order the frame happened to take.
+    /// </summary>
+    public static void LateTick()
+    {
+        if (!_open || !_ownDriver || _clip == null) return;
+        try
+        {
+            ApplyOwnClip();                 // also while paused: it is the pose that must stay, not the clock
+            if (_skeletonRenderer != null && _skeletonRenderer.Pointer != IntPtr.Zero)
+                _skeletonRenderer.LateUpdate();
+        }
+        catch (Exception exception)
+        {
+            Log("the pose could not be written late (" + exception.GetBaseException().Message + ")");
+            _clip = null;
+        }
+    }
+
+    /// <summary>Puts the skeleton in the pose this clip has at <see cref="_clipTime"/>.</summary>
+    private static void ApplyOwnClip()
+    {
+        Skeleton? skeleton = _skeletonRenderer?.Skeleton;
+        if (_clip == null || skeleton == null) return;
+        // MixBlend.Setup: whatever this animation does not key goes back to the setup pose, which is what
+        // playing ONE animation on an empty track means (Spine's own AnimationState does the same).
+        _clip.Apply(skeleton, _clipTime, _clipTime, _loop, null, 1f,
+                    Il2CppSpine.MixBlend.Setup, Il2CppSpine.MixDirection.In);
+        skeleton.UpdateWorldTransform();
+    }
+
+    /// <summary>The speed knob, wherever the clip is actually being played. 0 is a pause.</summary>
+    private static void SetPlaybackSpeed(float speed)
+    {
+        if (_animator != null) _animator.speed = speed;
+        if (_skeletonAnimation != null && _skeletonAnimation.Pointer != IntPtr.Zero)
+            _skeletonAnimation.timeScale = speed;
     }
 
     private static void FitCameraToAnimation()
@@ -921,12 +1163,12 @@ public static class PreviewManager
             if (GUILayout.Button("Play"))
             {
                 _paused = false;
-                if (_animator != null) _animator.speed = SpeedValue(_speedIndex);
+                SetPlaybackSpeed(SpeedValue(_speedIndex));
             }
             if (GUILayout.Button("Pause"))
             {
                 _paused = true;
-                if (_animator != null) _animator.speed = 0f;
+                SetPlaybackSpeed(0f);
             }
             if (GUILayout.Button("Restart"))
             {
@@ -951,7 +1193,7 @@ public static class PreviewManager
                 if (GUILayout.Button(speed.ToString("0.##") + "x", new[] { GUILayout.Width(70f) }))
                 {
                     _speedIndex = i;
-                    if (_animator != null && !_paused) _animator.speed = speed;
+                    if (!_paused) SetPlaybackSpeed(speed);
                 }
                 GUI.contentColor = old;
             }
@@ -1067,7 +1309,11 @@ public static class PreviewManager
     {
         _skeletonRenderer = null;
         _skeletonMecanim = null;
+        _skeletonAnimation = null;
         _animator = null;
+        _clip = null;
+        _clipTime = 0f;
+        _ownDriver = false;
         _camera = null;
         if (_cameraRoot != null) Object.Destroy(_cameraRoot);
         if (_previewRoot != null) Object.Destroy(_previewRoot);

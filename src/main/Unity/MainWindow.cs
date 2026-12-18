@@ -26,7 +26,7 @@ public static class MainWindow
 
     private static Rect _rect;
     private static Vector2 _scroll;
-    private static bool _showCharacters = true, _showElfins;
+    private static bool _showCharacters = true, _showElfins, _showEnemies, _showBackgrounds;
     private static string _status = string.Empty;
     private static KeyCode _menuKey = KeyCode.Insert;
 
@@ -82,6 +82,32 @@ public static class MainWindow
     }
 
     /// <summary>
+    /// Opens SkinForger\SkinCreator in Explorer. The folder is created first: a creator who has never
+    /// dumped anything would otherwise press this and have nothing happen.
+    /// </summary>
+    private static void OpenCreatorFolder()
+    {
+        string folder = _layout.CreatorRoot;
+        try
+        {
+            if (folder.Length == 0) { _status = "The SkinCreator folder is not known yet."; return; }
+            Directory.CreateDirectory(folder);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = folder,
+                UseShellExecute = true,
+            });
+            _status = "Opened " + folder;
+        }
+        catch (Exception exception)
+        {
+            MelonLogger.Warning($"{Prefix} the SkinCreator folder could not be opened: " +
+                                exception.GetBaseException().Message);
+            _status = "Could not open the folder: " + folder;
+        }
+    }
+
+    /// <summary>
     /// The window back at its starting size and place: the top left corner (2026-11-22, user).
     ///
     /// It used to start a third of the way across and a quarter of the way down, which on a tall window put
@@ -118,6 +144,13 @@ public static class MainWindow
         // button should be above Reload").
         SkinForger.Preview.PreviewManager.DrawLauncher();
 
+        // Right above Reset Position (user, 2026-11-26). Everything a creator edits lives under
+        // SkinCreator, and finding it means walking into the Steam library by hand every time.
+        GUILayout.BeginHorizontal();
+        GUILayout.FlexibleSpace();
+        if (GUILayout.Button("Open SkinCreator Folder", GUILayout.Width(190f))) OpenCreatorFolder();
+        GUILayout.EndHorizontal();
+
         GUILayout.BeginHorizontal();
         // These three carried SkinChanger's wording until 2026-11-19. The behaviour was always this Main's
         // own; only the words were inherited, and inherited words are the one kind of upstream expression a
@@ -132,6 +165,8 @@ public static class MainWindow
         GUILayout.BeginHorizontal();
         _showCharacters = GUILayout.Toggle(_showCharacters, " Characters", GUILayout.Width(130f));
         _showElfins = GUILayout.Toggle(_showElfins, " Elfins", GUILayout.Width(110f));
+        _showEnemies = GUILayout.Toggle(_showEnemies, " Enemies", GUILayout.Width(110f));
+        _showBackgrounds = GUILayout.Toggle(_showBackgrounds, " Backgrounds", GUILayout.Width(130f));
         GUILayout.FlexibleSpace();
         if (_status.Length > 0) GUILayout.Label(_status);
         GUILayout.EndHorizontal();
@@ -139,8 +174,10 @@ public static class MainWindow
         _scroll = GUILayout.BeginScrollView(_scroll);
         if (_showCharacters) DrawList(false);
         if (_showElfins) DrawList(true);
-        if (!_showCharacters && !_showElfins)
-            GUILayout.Label("Tick Characters or Elfins to see the list.");
+        if (_showEnemies) DrawEnemyList();
+        if (_showBackgrounds) DrawBackgroundList();
+        if (!_showCharacters && !_showElfins && !_showEnemies && !_showBackgrounds)
+            GUILayout.Label("Tick Characters, Elfins, Enemies or Backgrounds to see the list.");
         GUILayout.EndScrollView();
 
         GUI.DragWindow(new Rect(0f, 0f, Screen.width, 24f));
@@ -167,6 +204,228 @@ public static class MainWindow
             return;
         }
         SkinForgerMod.DrawSelectionList(elfin);
+    }
+
+    // ------------------------------------------------------------------ enemies
+
+    /// <summary>
+    /// The Enemies list: one row per game scene — every boss and every note that scene throws at you.
+    ///
+    /// Drawn HERE and not through SkinForgerMod.DrawSelectionList, although the rows look the same.
+    /// That method's shape is a contract: SkinForger.Core rewrites the button call that follows
+    /// GetSkinLabel in it, so a second kind of row passing through it would be rewritten too, by a hook
+    /// that knows only about characters and elfins. A separate method keeps both honest.
+    ///
+    /// A scene's folder is Images\Scene&lt;NN&gt;, and SceneCommon holds the notes every song uses (the
+    /// hearts, the score notes, the gears). Which map a song plays on decides the rest.
+    /// </summary>
+    private static void DrawEnemyList()
+    {
+        List<CostumeRow> rows = EnemyRows();
+        if (rows.Count == 0)
+        {
+            string problem = EnemyCatalog.Problem;
+            GUILayout.Label(problem.Length > 0
+                ? "Enemies: " + problem
+                : "Reading the game's asset catalog...");
+            return;
+        }
+
+        GUILayout.BeginHorizontal();
+        GUILayout.Label("Enemies — one row per map. After a Dump, the folder's what-is-in-here.txt says " +
+                        "which page is the boss and which are the ordinary enemies.");
+        GUILayout.FlexibleSpace();
+        if (GUILayout.Button("Dump All Enemies", GUILayout.Width(150f))) DumpAllEnemies();
+        GUILayout.EndHorizontal();
+
+        Color content = GUI.contentColor;
+        foreach (CostumeRow row in rows)
+        {
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(row.Name, GUILayout.Width(150f));
+
+            SkinChoice original = row.Choices[0];
+            GUI.contentColor = row.IsOriginal ? Chosen : content;
+            if (GUILayout.Button(original.Label, GUILayout.Width(110f))) ChooseEnemy(row, original);
+            GUI.contentColor = content;
+            if (GUILayout.Button("Dump", GUILayout.Width(90f))) DumpEnemy(row);
+
+            for (int position = 1; position < row.Choices.Count; position++)
+            {
+                SkinChoice choice = row.Choices[position];
+                GUI.contentColor = row.Selected == choice.Position ? Chosen : content;
+                if (GUILayout.Button(choice.Label, GUILayout.Width(150f))) ChooseEnemy(row, choice);
+                GUI.contentColor = content;
+            }
+
+            // What this row IS, in words, beside the buttons. The folder is named after the game's own
+            // scene and cannot be renamed -- a part is looked up again by that name -- so saying it here
+            // is the only place a player learns that SceneCommon is the hearts and not a monster.
+            GUILayout.Space(8f);
+            GUILayout.Label(EnemyRoster.DescriptionOf(EnemyCatalog.Of(row.Index)?.Code));
+
+            GUILayout.FlexibleSpace();
+            GUILayout.EndHorizontal();
+        }
+        GUI.contentColor = content;
+    }
+
+    /// <summary>The Enemies rows: the same row model the costume lists use, over the scene roster.</summary>
+    internal static List<CostumeRow> EnemyRows() =>
+        WindowModel.Rows(EnemyCatalog.Entries, elfin: false, _layout.Images,
+            SkinFoldersOf, index => SkinForgerMod.Enemies.Get(index));
+
+    private static void ChooseEnemy(CostumeRow row, SkinChoice choice)
+    {
+        int position = WindowModel.PositionAfterClick(row, choice);
+        SkinForgerMod.SetEnemySelection(row.Index, position);
+        _status = position == SelectionStore.Original
+            ? $"{row.Name}: the game's own art"
+            : $"{row.Name}: {choice.Label} (shown as each enemy next appears)";
+        MelonLogger.Msg($"{Prefix} {row.Name} -> " +
+                        (position == SelectionStore.Original ? WindowModel.OriginalLabel : choice.Label));
+    }
+
+    private static void DumpEnemy(CostumeRow row)
+    {
+        try
+        {
+            _status = $"Dumping {row.Name}...";
+            int written = SkinForgerMod.DumpEnemyScene(row.Index);
+            SkinForgerMod.ReloadSkins();
+            SkinForgerMod.ReloadAssets();
+            _status = written > 0
+                ? $"{row.Name}: {written} image(s) written to SkinCreator\\Images\\{row.Name}"
+                : $"{row.Name}: nothing was written - see the log";
+        }
+        catch (Exception exception)
+        {
+            _status = $"{row.Name}: the dump failed - {exception.GetBaseException().Message}";
+            MelonLogger.Warning($"{Prefix} dump of {row.Name}: {exception.GetBaseException()}");
+        }
+    }
+
+    private static void DumpAllEnemies()
+    {
+        try
+        {
+            _status = "Dumping every scene's enemies...";
+            int written = SkinForgerMod.DumpAllEnemies();
+            SkinForgerMod.ReloadSkins();
+            SkinForgerMod.ReloadAssets();
+            _status = $"{written} image(s) written to SkinCreator\\Images";
+        }
+        catch (Exception exception)
+        {
+            _status = $"the dump failed - {exception.GetBaseException().Message}";
+            MelonLogger.Warning($"{Prefix} dump all enemies: {exception.GetBaseException()}");
+        }
+    }
+
+    // ------------------------------------------------------------------ backgrounds
+
+    /// <summary>
+    /// The Backgrounds list: the maps songs are played on, then the main menu's own.
+    ///
+    /// Keyed by the folder NAME, not by a row number, because that is how SavedBackground.json stores a
+    /// choice — the list mixes maps, their seasonal variants and the lobbies, and a number for each would
+    /// be one SkinForger invented and would move under the player's saved choice the day a map is added.
+    /// </summary>
+    private static void DrawBackgroundList()
+    {
+        List<CostumeRow> rows = BackgroundRows();
+        if (rows.Count == 0)
+        {
+            string problem = BackgroundCatalog.Problem;
+            GUILayout.Label(problem.Length > 0 ? "Backgrounds: " + problem : "Reading the game's asset catalog...");
+            return;
+        }
+
+        GUILayout.BeginHorizontal();
+        GUILayout.Label("Backgrounds — the maps songs are played on, then the main menu's own. " +
+                        "After a Dump, read the folder's what-is-in-here.txt.");
+        GUILayout.FlexibleSpace();
+        if (GUILayout.Button("Dump All Backgrounds", GUILayout.Width(170f))) DumpAllBackgrounds();
+        GUILayout.EndHorizontal();
+
+        Color content = GUI.contentColor;
+        foreach (CostumeRow row in rows)
+        {
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(row.Name, GUILayout.Width(150f));
+
+            SkinChoice original = row.Choices[0];
+            GUI.contentColor = row.IsOriginal ? Chosen : content;
+            if (GUILayout.Button(original.Label, GUILayout.Width(110f))) ChooseBackground(row, original);
+            GUI.contentColor = content;
+            if (GUILayout.Button("Dump", GUILayout.Width(90f))) DumpBackground(row);
+
+            for (int position = 1; position < row.Choices.Count; position++)
+            {
+                SkinChoice choice = row.Choices[position];
+                GUI.contentColor = row.Selected == choice.Position ? Chosen : content;
+                if (GUILayout.Button(choice.Label, GUILayout.Width(150f))) ChooseBackground(row, choice);
+                GUI.contentColor = content;
+            }
+
+            GUILayout.Space(8f);
+            GUILayout.Label(BackgroundRoster.DescriptionOf(BackgroundCatalog.Of(row.Index)));
+            GUILayout.FlexibleSpace();
+            GUILayout.EndHorizontal();
+        }
+        GUI.contentColor = content;
+    }
+
+    /// <summary>The Backgrounds rows. The row carries the list position; the choice is stored by name.</summary>
+    internal static List<CostumeRow> BackgroundRows() =>
+        WindowModel.Rows(BackgroundCatalog.Entries, elfin: false, _layout.Images,
+            SkinFoldersOf, row => SkinForgerMod.Backgrounds.Get(BackgroundCatalog.Of(row)?.Name));
+
+    private static void ChooseBackground(CostumeRow row, SkinChoice choice)
+    {
+        int position = WindowModel.PositionAfterClick(row, choice);
+        SkinForgerMod.SetBackgroundSelection(row.Name, position);
+        _status = position == SelectionStore.Original
+            ? $"{row.Name}: the game's own art"
+            : $"{row.Name}: {choice.Label} (shown the next time that background is on screen)";
+        MelonLogger.Msg($"{Prefix} {row.Name} -> " +
+                        (position == SelectionStore.Original ? WindowModel.OriginalLabel : choice.Label));
+    }
+
+    private static void DumpBackground(CostumeRow row)
+    {
+        try
+        {
+            _status = $"Dumping {row.Name}...";
+            int written = SkinForgerMod.DumpBackground(row.Index);
+            SkinForgerMod.ReloadSkins();
+            SkinForgerMod.ReloadAssets();
+            _status = written > 0
+                ? $"{row.Name}: {written} file(s) written to SkinCreator\\Images\\{row.Name}"
+                : $"{row.Name}: nothing was written - see the log";
+        }
+        catch (Exception exception)
+        {
+            _status = $"{row.Name}: the dump failed - {exception.GetBaseException().Message}";
+            MelonLogger.Warning($"{Prefix} dump of {row.Name}: {exception.GetBaseException()}");
+        }
+    }
+
+    private static void DumpAllBackgrounds()
+    {
+        try
+        {
+            _status = "Dumping every background...";
+            int written = SkinForgerMod.DumpAllBackgrounds();
+            SkinForgerMod.ReloadSkins();
+            SkinForgerMod.ReloadAssets();
+            _status = $"{written} file(s) written to SkinCreator\\Images";
+        }
+        catch (Exception exception)
+        {
+            _status = $"the dump failed - {exception.GetBaseException().Message}";
+            MelonLogger.Warning($"{Prefix} dump all backgrounds: {exception.GetBaseException()}");
+        }
     }
 
     // ------------------------------------------------------------------ actions
@@ -223,6 +482,13 @@ public static class MainWindow
     private static void DeselectAll()
     {
         _selections?.Clear();
+        // The enemies too: "Clear Selection" means everything on screen, and a player who cannot find
+        // which of thirteen maps they set would have no other way back.
+        SkinForgerMod.Enemies.Clear();
+        SkinForgerMod.Backgrounds.Clear();
+        SkeletonHooks.Forget();
+        RuntimeAtlas.Forget();
+        OtherTextures.Forget();
         _status = "Everything is showing the game's own art.";
     }
 

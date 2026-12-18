@@ -51,7 +51,8 @@ internal static class Loc
         // "Edited" is the renamed "Root" (see Renames): the Chinese label follows the new name.
         ["Reload"] = "重新加载", ["Edited"] = "编辑版", ["Dump Cursor"] = "导出光标", ["Dump Other"] = "导出其他",
         ["Do not enlarge the canvas: a cursor's position is tied to its hotspot, so a bigger picture makes clicks land wrong."]
-            = "不建议扩框：光标的位置和鼠标热点绑定，画布变大会让点击错位、手感出错。", ["Clear Selection"] = "清空选择", ["Reset Position"] = "重置位置", ["Preview"] = "预览", ["Icon"] = "图标",
+            = "不建议扩框：光标的位置和鼠标热点绑定，画布变大会让点击错位、手感出错。", ["Clear Selection"] = "清空选择", ["Reset Position"] = "重置位置",
+        ["Open SkinCreator Folder"] = "打开 SkinCreator 文件夹", ["Preview"] = "预览", ["Icon"] = "图标",
         // Preview
         ["Character"] = "角色", ["Context"] = "场景", ["Animation"] = "动画", ["Skin"] = "立绘", ["Frame"] = "逐帧",
         ["Play"] = "播放", ["Pause"] = "暂停", ["Restart"] = "重新开始", ["Loop"] = "循环", ["Speed"] = "速度", ["Close"] = "关闭",

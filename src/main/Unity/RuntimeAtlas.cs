@@ -399,6 +399,13 @@ public static class RuntimeAtlas
 
         var problems = new List<string>();
 
+        // Where the time goes, in milliseconds, on every single apply. Without these five numbers
+        // "the character screen takes three seconds" can only be answered by guessing which of the five
+        // steps is the slow one -- and four of the five are easy to blame and innocent (2026-11-29).
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        double readMs = 0, pickMs = 0, composeMs = 0, uploadMs = 0;
+        double Since(double from) => clock.Elapsed.TotalMilliseconds - from;
+
         // ONE walk of the skeleton, through the seam: HexieBlock removes censored entries from this list
         // before anything below reads a PNG, so the Dump and the replacement path agree on what exists.
         List<AttachmentContext> contexts = SkinForgerMod.EnumerateAttachmentContexts(skeleton);
@@ -418,8 +425,29 @@ public static class RuntimeAtlas
         SkinForger.AtlasOwnershipFix.AtlasOwnershipManager.BeginSkeleton(skeleton);
         Texture2D source = SkinForger.AtlasOwnershipFix.AtlasOwnershipManager.ResolveSource(originalAtlas) ?? originalAtlas;
 
-        byte[]? original = TextureBridge.ToRgba(source, out int width, out int height);
-        if (original == null)
+        // READ ONLY WHEN SOMETHING NEEDS THE PIXELS (2026-11-29).
+        //
+        // This is a GetPixels32 of the game's whole page across the IL2CPP boundary, plus a flip to
+        // top-left -- two copies of 16 MB for a 2048x2048 atlas, and a RenderTexture read-back before
+        // that when the page is compressed. It used to run on EVERY apply, including the ones where the
+        // composed atlas was already built and all that was left to do was point the regions at it: the
+        // character screen builds the same pages again each time it opens. Only two things want the
+        // pixels -- composing, and the fallback that finds the game's own drawing inside a redrawn
+        // picture -- so the read happens inside those, the first time one of them asks.
+        int width = source.width, height = source.height;
+        byte[]? original = null;
+        bool triedRead = false;
+        byte[]? Original()
+        {
+            if (triedRead) return original;
+            triedRead = true;
+            double readFrom = clock.Elapsed.TotalMilliseconds;
+            original = TextureBridge.ToRgba(source, out int readWidth, out int readHeight);
+            readMs = Since(readFrom);
+            if (original != null) { width = readWidth; height = readHeight; }
+            return original;
+        }
+        if (width <= 0 || height <= 0)
             return new AtlasApplied(atlasName, 0, 0, 0, 0, new List<string> { "the game's atlas could not be read" });
 
         // ---- 1. the images that actually replace something here
@@ -447,6 +475,7 @@ public static class RuntimeAtlas
         var scales = new Dictionary<string, float>(StringComparer.Ordinal);
         var found = new Dictionary<string, string>(StringComparer.Ordinal);
         int composedWidth = width, composedHeight = height;
+        double pickFrom = clock.Elapsed.TotalMilliseconds;
         foreach ((AttachmentContext context, PartSpec part) in parts)
         {
             // Which file replaces this part. With a skin folder the question goes through the seam, so
@@ -505,6 +534,7 @@ public static class RuntimeAtlas
             if (!string.IsNullOrWhiteSpace(sidecar?.CanvasAnchor))
                 corners[part.Identity] = sidecar!.CanvasAnchor!;
         }
+        pickMs = Since(pickFrom);
         if (replacements.Count == 0)
             return new AtlasApplied(atlasName, 0, 0, width, height, problems);
 
@@ -572,16 +602,26 @@ public static class RuntimeAtlas
                 if (bytes != null) all.Add(new Replacement(identity, bytes, extraWidth, extraHeight));
             }
 
-            AtlasComposition composition = AtlasComposer.Compose(original, width, height, all);
+            byte[]? pages = Original();
+            if (pages == null)
+            {
+                problems.Add("the game's atlas could not be read");
+                return new AtlasApplied(atlasName, 0, 0, width, height, problems);
+            }
+            double composeFrom = clock.Elapsed.TotalMilliseconds;
+            AtlasComposition composition = AtlasComposer.Compose(pages, width, height, all);
+            composeMs = Since(composeFrom);
             problems.AddRange(composition.Refused);
 
             if (cached?.Texture != null && cached.Texture.Pointer != IntPtr.Zero)
                 UnityEngine.Object.Destroy(cached.Texture);
+            double uploadFrom = clock.Elapsed.TotalMilliseconds;
             Texture2D texture = TextureBridge.FromRgba(composition.Pixels, composition.Width, composition.Height,
                 linear: true, name: "SkinForger:" + atlasName);
             texture.filterMode = source.filterMode;
             texture.wrapMode = source.wrapMode;
             SkinForgerMod.ApplyTextureSettings(texture);   // Core's one place to adjust runtime sampling
+            uploadMs = Since(uploadFrom);
 
             layout = new Layout(texture,
                 composition.Placed.ToDictionary(place => place.Identity, StringComparer.Ordinal),
@@ -733,9 +773,10 @@ public static class RuntimeAtlas
                                 how = $"canvasAnchor \"{said}\" in the sidecar";
                             }
                             else if (pictures.TryGetValue(part.Identity, out Replacement? picture) &&
-                                picture.Width == window.Width && picture.Height == window.Height)
+                                picture.Width == window.Width && picture.Height == window.Height &&
+                                Original() != null)
                             {
-                                byte[] drawn = RegionGeometry.BuildPartImage(original, width, height,
+                                byte[] drawn = RegionGeometry.BuildPartImage(Original()!, width, height,
                                     part.Stored, part.Degrees, part.Rotate, part.OffsetX, part.OffsetY,
                                     canvasWidth, canvasHeight, out int drawnWidth, out int drawnHeight);
                                 CanvasMatch.Found match = CanvasMatch.Locate(drawn, drawnWidth, drawnHeight,
@@ -813,12 +854,18 @@ public static class RuntimeAtlas
                     PlaceQuads(attachments, part, layout, (canvasWidth, canvasHeight), window);
                     replaced++;
                 }
-                else if (composedHeight != height)
+                else if (composedHeight != height || composedWidth != width)
                 {
                     RememberRegion(region, attachments);   // a rebased region is changed too
                     (float v, float v2) = AtlasComposer.Rebase(region.v, region.v2, height, composedHeight);
                     region.v = v;
                     region.v2 = v2;
+                    // Sideways too, when a part wider than its own page made the atlas grow across
+                    // (2026-11-26). Leaving u alone there is the same bug as leaving v alone when it
+                    // grows taller: the region goes on reading the old layout out of the new texture.
+                    (float u, float u2) = AtlasComposer.RebaseAcross(region.u, region.u2, width, composedWidth);
+                    region.u = u;
+                    region.u2 = u2;
                     rebased++;
                 }
                 else continue;
@@ -1008,7 +1055,7 @@ public static class RuntimeAtlas
         // Rebasing reads no image and changes nothing but the vertical mapping, so it is safe for every
         // part, censored ones included -- leaving those wrong would be the greater harm.
         int rescued = 0;
-        if (composedHeight != height)
+        if (composedHeight != height || composedWidth != width)
             foreach (AttachmentContext context in contexts)
             {
                 AtlasRegion region = context.Region;
@@ -1020,6 +1067,9 @@ public static class RuntimeAtlas
                     (float v, float v2) = AtlasComposer.Rebase(region.v, region.v2, height, composedHeight);
                     region.v = v;
                     region.v2 = v2;
+                    (float u, float u2) = AtlasComposer.RebaseAcross(region.u, region.u2, width, composedWidth);
+                    region.u = u;
+                    region.u2 = u2;
                     if (region.page != null) { region.page.width = composedWidth; region.page.height = composedHeight; }
                     RefreshUvs(context.Attachment, region);
                     rebased++;
@@ -1035,9 +1085,14 @@ public static class RuntimeAtlas
             MelonLogger.Msg($"{Prefix} {atlasName}: {rescued} part(s) SkinForger does not replace were " +
                             $"rebased to the taller atlas as well");
 
+        double totalMs = clock.Elapsed.TotalMilliseconds;
+        double placeMs = totalMs - readMs - pickMs - composeMs - uploadMs;
         MelonLogger.Msg($"{Prefix} {atlasName}: {replaced} replaced, {rebased} rebased, " +
                         $"atlas {width}x{height} -> {composedWidth}x{composedHeight}" +
-                        (problems.Count > 0 ? $" ({problems.Count} problem(s))" : string.Empty));
+                        (problems.Count > 0 ? $" ({problems.Count} problem(s))" : string.Empty) +
+                        $" -- {totalMs:0} ms (read the game's atlas {readMs:0}, read the player's pictures {pickMs:0}, " +
+                        $"compose {composeMs:0}, hand to the GPU {uploadMs:0}, place the parts {placeMs:0}" +
+                        $"{(composeMs <= 0 ? ", the composed atlas was already there" : string.Empty)})");
         return new AtlasApplied(atlasName, replaced, rebased, composedWidth, composedHeight, problems);
     }
 

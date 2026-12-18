@@ -1,4 +1,4 @@
-using System.Reflection;
+﻿using System.Reflection;
 using Il2CppSpine;
 using Il2CppSpine.Unity;
 using MelonLoader;
@@ -47,6 +47,34 @@ public sealed class SkinForgerMod : MelonMod
     /// <summary>The elfin half of <see cref="SelectedCharacters"/>.</summary>
     public static readonly Dictionary<int, int> SelectedElfins = new();
 
+    /// <summary>
+    /// Which skin each game scene's ENEMIES show (SavedEnemy.json): the bosses and the notes.
+    ///
+    /// Beside the other two rather than inside them. SelectedCharacters / SelectedElfins and the
+    /// <c>elfin</c> flag that picks between them are a contract SkinForger.Core binds to by name in four
+    /// places; a third category added to that pair would change the pair, the flag and the file count at
+    /// once. Core never sees this one, so nothing Core already does has to be re-checked.
+    /// </summary>
+    public static readonly Dictionary<int, int> SelectedEnemies = new();
+
+    /// <summary>Which skin each scene's enemies show. See <see cref="SelectedEnemies"/> for why it is separate.</summary>
+    public static EnemyStore Enemies { get; private set; } =
+        new(new MainLayout(MelonLoader.Utils.MelonEnvironment.GameRootDirectory), SelectedEnemies);
+
+    /// <summary>
+    /// Which skin each background shows (SavedBackground.json): the maps songs are played on, and the
+    /// main menu's own. Keyed by folder name rather than by a number — see <see cref="NamedChoiceStore"/>.
+    /// </summary>
+    public static readonly Dictionary<string, int> SelectedBackgrounds = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Which skin each background shows. See <see cref="SelectedBackgrounds"/>.</summary>
+    public static NamedChoiceStore Backgrounds { get; private set; } =
+        new(new MainLayout(MelonLoader.Utils.MelonEnvironment.GameRootDirectory),
+            BackgroundFileName, SelectedBackgrounds);
+
+    /// <summary>The backgrounds' selection file, beside Saved.json and the other two.</summary>
+    public const string BackgroundFileName = "SavedBackground.json";
+
     // Where each half is saved. Core reads these two by name (they keep the old Main's names, including
     // the underscore) and hands them straight back to SaveSelection.
     private static string _savedCharactersPath = string.Empty;
@@ -71,13 +99,20 @@ public sealed class SkinForgerMod : MelonMod
 
     public override void OnInitializeMelon()
     {
+        StartupBanner.Print();
+
         Layout = new MainLayout(MelonLoader.Utils.MelonEnvironment.GameRootDirectory);
         Selections = new SelectionStore(Layout, SelectedCharacters, SelectedElfins);
+        Enemies = new EnemyStore(Layout, SelectedEnemies);
+        Backgrounds = new NamedChoiceStore(Layout, BackgroundFileName, SelectedBackgrounds);
         _savedCharactersPath = Selections.FileOf(false);
         _savedElfinsPath = Selections.FileOf(true);
 
         Layout.EnsureFolders();
         Selections.Load();
+        Enemies.Load();
+        Backgrounds.Load();
+        Backgrounds.Load();
         RebuildSkinList();
         ForgetSkinIndexes();
         FpsLimit = FpsLimiterSettings.Load(Layout.FpsLimiterPath, warning => MelonLogger.Warning($"{Prefix} {warning}"));
@@ -88,6 +123,11 @@ public sealed class SkinForgerMod : MelonMod
         // runs at all, so a feature started there can only ever catch it a second late (player, 2026-11-20).
         // This one hooks nothing: it reads a folder and looks at UI components, so it is safe this early.
         Start("OtherTextures", () => OtherTextures.Initialize(Layout));
+
+        // The mouse pointer, for the same reason and even earlier: it is on screen before the game has
+        // drawn anything at all. Images\Cursor had been write-only since Core's dump was added -- the
+        // picture was written and never read back (creator, 2026-11-24).
+        Start("CursorSkin", () => CursorSkin.Initialize(Layout));
 
         // The censored-resource contract, and the binding Core checks for. Calling it is what makes this
         // assembly reference SkinForger.Core; without that reference Core starts none of its modules.
@@ -109,8 +149,9 @@ public sealed class SkinForgerMod : MelonMod
 
     public override void OnLateInitializeMelon()
     {
-        TryInstallPatches();
+        Start("game hooks", () => TryInstallPatches());
         StartBundledFeatures();
+        SayStartupCost();
     }
 
     /// <summary>
@@ -136,27 +177,76 @@ public sealed class SkinForgerMod : MelonMod
         // rebound to MelonLogger by the old build's Cecil step), and a baseline that fails to start then
         // blocks every backup-dependent write with nothing in the log to explain it.
         ReplacedBackup.Logger = message => MelonLogger.Msg($"{Prefix} {message}");
-        Start("ReplacedBackup", () => ReplacedBackup.Initialize(Layout.Images));
+        // Prepare, not Initialize: walking and hashing the player's whole Images tree cost 1.9 s of every
+        // launch (3078 files, 0 of them new) for a guard that only matters the moment something WRITES.
+        // The root is remembered here and the baseline is built on the first write, Dump or Reload.
+        Start("ReplacedBackup", () => ReplacedBackup.Prepare(Layout.Images));
     }
+
+    /// <summary>What each start-up step cost, in milliseconds. Printed once by <see cref="SayStartupCost"/>.</summary>
+    private static readonly List<(string Feature, double Ms)> StartCosts = new();
 
     private static void Start(string feature, Action start)
     {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         try { start(); }
         catch (Exception exception)
         {
             MelonLogger.Warning($"{Prefix} {feature} did not start: {exception.GetBaseException().Message}");
         }
+        finally { StartCosts.Add((feature, clock.Elapsed.TotalMilliseconds)); }
+    }
+
+    /// <summary>
+    /// One line saying how long SkinForger made the player wait before the game could start, step by step.
+    ///
+    /// 2026-11-29: the player timed the launch at "十几秒" and nothing in the log said which part of that
+    /// was SkinForger's. Reading it out of the gaps between log lines works once and badly -- a step that
+    /// happens to log nothing is invisible, and a step that logs twice looks like two. The steps time
+    /// themselves instead, so the answer is one line and the same line every launch.
+    /// </summary>
+    private static void SayStartupCost()
+    {
+        if (StartCosts.Count == 0) return;
+        double total = StartCosts.Sum(entry => entry.Ms);
+        string worst = string.Join(", ", StartCosts.OrderByDescending(entry => entry.Ms)
+            .Select(entry => $"{entry.Feature} {entry.Ms:0}"));
+        MelonLogger.Msg($"{Prefix} start-up cost {total:0} ms in all: {worst}");
+        StartCosts.Clear();
     }
 
     private static bool _characterShowsFromConfig;
     private static float _nextShowsRetry;
 
+    // What this melon costs per frame, read out every 30 s beside Core's own line (2026-11-29, the
+    // machine running hot). Heat is a budget question; without a number the answer can only be a shrug.
+    private static long _frameTicks;
+    private static int _frames;
+    private static float _nextCostLine;
+
+    private static void SayFrameCost()
+    {
+        float now = Time.realtimeSinceStartup;
+        if (_nextCostLine <= 0f) { _nextCostLine = now + 30f; return; }
+        if (now < _nextCostLine) return;
+        float window = 30f + (now - _nextCostLine);
+        _nextCostLine = now + 30f;
+        if (_frames <= 0) return;
+        double perFrame = _frameTicks / (double)System.Diagnostics.Stopwatch.Frequency * 1000.0 / _frames;
+        MelonLogger.Msg($"{Prefix} {_frames / window:0} frames a second; the Main spends {perFrame:0.00} ms of each one " +
+                        $"(sweeps included; SkinForger.Core counts its own beside this)");
+        _frameTicks = 0;
+        _frames = 0;
+    }
+
     public override void OnUpdate()
     {
+        long entered = System.Diagnostics.Stopwatch.GetTimestamp();
         // The game's own loop is running, so asking for a config table is safe now. See
         // GameConfig.GameLoopRunning for why nothing may ask before this point.
         GameConfig.GameLoopRunning = true;
         RetryCharacterShows();
+        SkinForger.Preview.PreviewManager.Tick();   // the Preview plays its own clip when nothing else will
         MainWindow.OnUpdate();
         UpdateFpsLimiterGuard();
         // The four creation hooks miss every Spine object the game reuses (the elfin page's elfin is the
@@ -165,6 +255,22 @@ public sealed class SkinForgerMod : MelonMod
         // The pictures that belong to no costume (warning screens, UI panels, a font atlas). They are
         // found by the texture's own NAME, so the only way to reach them is to watch the scene too.
         OtherTextures.Sweep();
+        // Says the cursor override again a few times over the first half-minute, in case the engine's own
+        // start-up handed the OS its default pointer after Initialize ran. It stops by itself after that.
+        CursorSkin.Sweep();
+        _frameTicks += System.Diagnostics.Stopwatch.GetTimestamp() - entered;
+        _frames++;
+        SayFrameCost();
+    }
+
+    /// <summary>
+    /// After every Update in the frame. The Preview writes its pose here as well: Unity gives no order
+    /// between this mod's per-frame call and a Spine component's own, and 2026-12-18 showed what that costs
+    /// -- the pose was written, then undone, then drawn (SF日志, BUG-083).
+    /// </summary>
+    public override void OnLateUpdate()
+    {
+        SkinForger.Preview.PreviewManager.LateTick();
     }
 
     /// <summary>
@@ -276,6 +382,7 @@ public sealed class SkinForgerMod : MelonMod
         GameRoster.Forget();
         GamePrefabs.Forget();
         Selections.Load();
+        Enemies.Load();
         RebuildSkinList();
         // The backup follows the CREATOR's folder (SkinCreator\Images), so it is re-pointed whenever the
         // list is rebuilt — the same place the old Main did it from.
@@ -286,7 +393,7 @@ public sealed class SkinForgerMod : MelonMod
         // EVERY backup-dependent write was refused for the rest of the session. The old Main pointed it at
         // the folder Core redirects its skins root to, which is Images; that is what the state file says
         // and what the authored Main's own MainLayout calls "Main's skins root".
-        Start("ReplacedBackup", () => ReplacedBackup.Initialize(Layout.Images));
+        Start("ReplacedBackup", () => ReplacedBackup.Prepare(Layout.Images));
         MelonLogger.Msg($"{Prefix} reloaded: {Selections.Count(false)} character and {Selections.Count(true)} elfin selections");
     }
 
@@ -299,6 +406,11 @@ public sealed class SkinForgerMod : MelonMod
         SkeletonHooks.Forget();
         RuntimeAtlas.Forget();
         OtherTextures.Forget();   // puts the Images\Other pictures back and re-reads the folder
+        CursorSkin.Forget();      // re-reads Images\Cursor\MouseIcon.png and sets the pointer again
+        GameCatalog.Forget();
+        LoosePages.Forget();     // the one read of the game's asset catalog
+        EnemyCatalog.Forget();    // the Enemies list is built from it again on next use
+        BackgroundCatalog.Forget();
         ForgetSkinIndexes();
     }
 
@@ -1194,7 +1306,214 @@ public sealed class SkinForgerMod : MelonMod
                         return true;
                     }
             }
+
+        // The enemies last, so a costume always wins a page both could claim. Nothing else is needed to
+        // put a boss or a note on screen: this lookup is what ApplySkeletonByAtlas asks, and that is the
+        // path every Spine object in a song already goes through -- an enemy's object name says nothing,
+        // which is exactly the case that path exists for.
+        foreach (int index in Enemies.Replaced())
+        {
+            string directory = EnemySkinDirectoryFor(index, Enemies.Get(index));
+            if (directory.Length == 0) continue;
+            SkinIndex candidate = SkinIndexFor(directory);
+            if (candidate.Problem != null) continue;
+            foreach (string identity in candidate.Identities)
+                if (RegionManifest.AtlasOf(identity).Equals(atlasName, StringComparison.OrdinalIgnoreCase))
+                {
+                    skin = directory;
+                    isElfin = false;   // an enemy is geometry like a character's, never an elfin's
+                    return true;
+                }
+        }
+
+        // And the backgrounds, last of all. Only the Spine half arrives here -- the main menu's
+        // backgrounds, which are skeletons like everything else. A map's scenery is loose sprites with no
+        // atlas and no page name, so it is never asked about here; OtherTextures puts those back by name.
+        foreach (string name in Backgrounds.Replaced())
+        {
+            string directory = BackgroundSkinDirectoryFor(name, Backgrounds.Get(name));
+            if (directory.Length == 0) continue;
+            SkinIndex candidate = SkinIndexFor(directory);
+            if (candidate.Problem != null) continue;
+            foreach (string identity in candidate.Identities)
+                if (RegionManifest.AtlasOf(identity).Equals(atlasName, StringComparison.OrdinalIgnoreCase))
+                {
+                    skin = directory;
+                    isElfin = false;
+                    return true;
+                }
+        }
+
+        // And last of all, a Spine page that belongs to NO costume: the cheering girl beside the stage,
+        // a one-off panel character. The creator dumps one of these from the "pictures on screen" list
+        // and it lands in Images\<page>\ -- the same shape a costume's folder has, which is the whole
+        // point: arriving here means every Spine object in the game already asks about it once, and the
+        // answer puts the parts back through the path a character's go through (2026-11-26).
+        string loose = LoosePages.FolderFor(atlasName);
+        if (loose.Length > 0)
+        {
+            skin = loose;
+            isElfin = false;
+            return true;
+        }
         return false;
+    }
+
+    /// <summary>
+    /// Dumps one Spine page that no costume owns, into Images\&lt;page&gt;\. Core's "pictures on screen"
+    /// list calls this instead of writing the whole sheet out as one unusable picture. -1 when nothing
+    /// on screen draws that page.
+    /// </summary>
+    public static int DumpSpinePage(string textureName) => LoosePages.Dump(textureName);
+
+    /// <summary>
+    /// The folder names of the loose Spine pages the creator has dumped. Core asks for this so its
+    /// "this copy of Muse Dash has no such character" warning does not fire on one: a loose page is in
+    /// no character, elfin, enemy or background list by definition — it IS the list of what is left.
+    /// </summary>
+    public static string[] LoosePageNames() => LoosePages.Names();
+
+    // ------------------------------------------------------------------ backgrounds (2026-11-25)
+
+    /// <summary>The folder a stored position means for one background; empty when it names no skin.</summary>
+    public static string BackgroundSkinDirectoryFor(string name, int selected)
+    {
+        if (selected < 0 || string.IsNullOrEmpty(name)) return string.Empty;
+        return Skins.TryGetValue(name, out List<string>? list) && selected < list.Count
+            ? list[selected]
+            : string.Empty;
+    }
+
+    /// <summary>
+    /// The folders OtherTextures reads a chosen background's LOOSE pictures from.
+    ///
+    /// A map's scenery has no atlas: it is one texture per cloud and lamp-post, which is the same shape
+    /// as Images\Other and is matched the same way, by the texture's own name. Handing the folders over
+    /// rather than sweeping them here keeps one walk of the scene for all of it.
+    /// </summary>
+    public static IEnumerable<string> SelectedBackgroundFolders()
+    {
+        foreach (string name in Backgrounds.Replaced())
+        {
+            string directory = BackgroundSkinDirectoryFor(name, Backgrounds.Get(name));
+            if (directory.Length > 0) yield return directory;
+        }
+    }
+
+    /// <summary>The backgrounds the window lists, read from the game's asset catalog on first use.</summary>
+    public static IReadOnlyList<RosterEntry> BackgroundRows() => BackgroundCatalog.Entries;
+
+    /// <summary>Dumps one background into SkinCreator\Images\Bg&lt;Name&gt;. Returns how many files were written.</summary>
+    public static int DumpBackground(int row)
+    {
+        ForgetSkinIndexes();   // a Dump writes images and a manifest: every index read before it is stale
+        return BackgroundDump.Dump(BackgroundCatalog.Of(row), Layout);
+    }
+
+    /// <summary>Dumps every background the catalog names.</summary>
+    public static int DumpAllBackgrounds()
+    {
+        int written = 0;
+        foreach (RosterEntry entry in BackgroundRows().ToList()) written += DumpBackground(entry.Index);
+        MelonLogger.Msg($"{Prefix} dumped every background: {written} file(s)");
+        return written;
+    }
+
+    /// <summary>
+    /// Stores one background's choice and makes it take effect.
+    ///
+    /// Both halves have to be told. The Spine half is reached through the registry and the composed
+    /// atlases, which is the same reset every other selection does; the loose pictures are remembered by
+    /// OtherTextures, which has to re-read the folders it is now allowed to read.
+    /// </summary>
+    public static void SetBackgroundSelection(string name, int position)
+    {
+        Backgrounds.Set(name, position);
+        SkeletonHooks.Forget();
+        RuntimeAtlas.Forget();
+        OtherTextures.Forget();
+        ForgetSkinIndexes();
+    }
+
+    // ------------------------------------------------------------------ enemies (2026-11-24)
+    //
+    // Everything below is additive. No existing method changed shape, no parameter was renamed and no file
+    // Core reads was touched, because the whole feature rides on ONE existing seam: TryFindSelectedSkin
+    // decides which folder owns an atlas page, and ApplySkeletonByAtlas asks it for every page of every
+    // Spine object the sweep finds in a song. Teaching that one lookup about SavedEnemy.json is what puts
+    // a repainted boss on screen; the composing, the anchors, the expansion and the mesh canvas are the
+    // same code a character already uses.
+
+    /// <summary>The folder a stored position means for one scene's enemies; empty when it names no skin.</summary>
+    public static string EnemySkinDirectoryFor(int index, int selected)
+    {
+        if (selected < 0) return string.Empty;
+        string folder = GetEnemySceneName(index);
+        if (folder.Length == 0) return string.Empty;
+        return Skins.TryGetValue(folder, out List<string>? list) && selected < list.Count
+            ? list[selected]
+            : string.Empty;
+    }
+
+    /// <summary>The Images folder name of one scene, e.g. <c>Scene01</c>; empty when the index names none.</summary>
+    public static string GetEnemySceneName(int index) => EnemyCatalog.Of(index)?.Name ?? string.Empty;
+
+    /// <summary>The scenes the Enemies list shows, read from the game's asset catalog on first use.</summary>
+    public static IReadOnlyList<RosterEntry> EnemyRows() => EnemyCatalog.Entries;
+
+    /// <summary>
+    /// Every Images folder name the Enemies list owns (Scene01 ... SceneCommon), as plain strings.
+    ///
+    /// For callers that have to decide whether a costume name is one this copy of the game has.
+    /// SkinForger.Core asks before it tells a player that an installed package "names a character this
+    /// copy of Muse Dash does not have, and will never show anything" — which is true of a package for a
+    /// character the game lacks and quite false of one for a map's enemies. A string array rather than
+    /// the roster, because Core reaches this through reflection and must not have to know Main's types.
+    /// </summary>
+    public static string[] EnemySceneNames() =>
+        EnemyCatalog.Entries.Select(entry => entry.Name).ToArray();
+
+    /// <summary>
+    /// Every Images folder name the Backgrounds list owns (BgMap01 ... BgHomeMutown), as plain strings.
+    /// The same job as <see cref="EnemySceneNames"/>, for the same caller and the same reason.
+    /// </summary>
+    public static string[] BackgroundFolderNames() =>
+        BackgroundCatalog.Backgrounds.Select(entry => entry.Name).ToArray();
+
+    /// <summary>
+    /// Dumps one scene's enemies into SkinCreator\Images\Scene&lt;NN&gt;. Returns how many images were written.
+    /// </summary>
+    public static int DumpEnemyScene(int index)
+    {
+        ForgetSkinIndexes();   // a Dump writes images and a manifest: every index read before it is stale
+        return EnemyDump.DumpScene(EnemyCatalog.Of(index), Layout).Sum(result => result.Written);
+    }
+
+    /// <summary>Dumps every scene the catalog names.</summary>
+    public static int DumpAllEnemies()
+    {
+        int written = 0;
+        foreach (RosterEntry entry in EnemyRows().ToList()) written += DumpEnemyScene(entry.Index);
+        MelonLogger.Msg($"{Prefix} dumped every scene's enemies: {written} images");
+        return written;
+    }
+
+    /// <summary>
+    /// Stores one scene's choice and makes it take effect.
+    ///
+    /// Forgetting the Spine registry and the composed atlases is how the choice reaches objects that are
+    /// ALREADY on screen. The by-atlas path remembers which object names own nothing, so that a song's
+    /// thousands of note objects are examined once instead of every sweep; after a choice changes, that
+    /// memory is exactly what would keep the newly chosen enemies from ever being looked at again.
+    /// This is the same reset the "back to the game's own art" button has always done, and the next sweep
+    /// rebuilds everything, costumes included, within a second.
+    /// </summary>
+    public static void SetEnemySelection(int index, int position)
+    {
+        Enemies.Set(index, position);
+        SkeletonHooks.Forget();
+        RuntimeAtlas.Forget();
+        ForgetSkinIndexes();
     }
 
     /// <summary>

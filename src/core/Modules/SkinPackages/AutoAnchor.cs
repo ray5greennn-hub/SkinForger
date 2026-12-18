@@ -1,4 +1,4 @@
-using System.Reflection;
+﻿using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using HarmonyLib;
@@ -377,6 +377,9 @@ internal static class AutoAnchor
                 // Not found (e.g. the part was redrawn): a drawing of about the original's size is taken as the
                 // redrawn part in its place (2026-11-16, headhoop); otherwise enlarged from the centre (user choice).
                 found ??= OnDrawing(png, __4, __5, w, h, why);
+                // Repainted, and not at about the original's size: line the two drawings up by their ink,
+                // the way Main's own placement does (2026-12-07). Still a measurement, so it may be pinned.
+                found ??= ByInk(png, __4, __5, w, h, why);
                 found ??= ((w - __4) / 2, (h - __5) / 2,
                     $"centred as a last resort: the old drawing could not be found in the new canvas ({why}). " +
                     "Put extraLeft / extraTop (the pixels you added on the left and on the top) in this part's " +
@@ -425,6 +428,7 @@ internal static class AutoAnchor
         string copy = Path.Combine(Path.GetDirectoryName(png)!, "replaced", Path.GetFileName(png));
         if (File.Exists(copy) && Pixels(copy, out int sw, out int sh) is { } saved && sw == ow && sh == oh) candidates.Add((saved, "replaced copy"));
         if (candidates.Count == 0) { why = "no original found (game atlas / replaced copy)"; return null; }
+        _read = (png, canvas, cw, ch, candidates);   // ByInk reuses what this cost to read
 
         CanvasMatch.Result? best = null;
         string bestSource = string.Empty;
@@ -445,6 +449,32 @@ internal static class AutoAnchor
             return null;
         }
         return (best.Value.Left, best.Value.Top, "matched " + why);
+    }
+
+    /// <summary>What <see cref="Locate"/> last read for one picture, so the ink rung costs no second read.</summary>
+    [ThreadStatic] private static (string Png, byte[] Canvas, int W, int H, List<(byte[] Pixels, string Source)> Candidates)? _read;
+
+    /// <summary>
+    /// Where the author's drawing sits, measured from the INK rather than from a match: their drawing's centre
+    /// of ink on the original's. For a part they repainted there is nothing left to match, and the centred
+    /// guess is just a guess -- this is a measurement of the picture in front of them.
+    /// </summary>
+    private static (int Left, int Top, string How)? ByInk(string png, int ow, int oh, int w, int h, string why)
+    {
+        if (_read is not { } read || !string.Equals(read.Png, png, StringComparison.OrdinalIgnoreCase)) return null;
+        if (read.W != w || read.H != h) return null;
+        CanvasMatch.Result? best = null;
+        string source = string.Empty;
+        foreach ((byte[] original, string from) in read.Candidates)
+        {
+            CanvasMatch.Result ink = CanvasMatch.AlignByInk(original, ow, oh, read.Canvas, read.W, read.H);
+            if (!ink.Confident) continue;
+            if (best == null) { best = ink; source = from; }
+        }
+        if (best == null) return null;
+        return (best.Value.Left, best.Value.Top,
+                $"lining the drawings up by their ink ({source}; the part was repainted, not enlarged: {why}). " +
+                "Put extraLeft / extraTop in this part's entry to say it exactly");
     }
 
     /// <summary>The part exactly as the Dump would write it (Main's GetMaterial + MakeReadable + CreateEditableRegionTexture).</summary>

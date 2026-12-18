@@ -1,4 +1,4 @@
-namespace SkinForger.Main.Pure;
+﻿namespace SkinForger.Main.Pure;
 
 /// <summary>
 /// Turns the parts of one atlas into everything the Dump will write: a PNG per part, its manifest entry and
@@ -24,9 +24,14 @@ public static class DumpPlan
     /// <summary>
     /// Plans every part of one atlas. <paramref name="atlas"/> is the atlas texture as a top-left RGBA
     /// buffer; parts whose rectangle does not fit it are skipped (a grown or swapped atlas).
+    ///
+    /// <paramref name="flat"/> drops the atlas folder, so the pictures land straight in the costume folder
+    /// and the manifest's "file" is one segment. Only a LOOSE PAGE asks for this: its folder is named after
+    /// the page already (see <see cref="DumpNaming.ManifestFile"/>). A costume must never pass it -- two
+    /// atlases of one character can own a same-named part, and the atlas folder is what keeps them apart.
     /// </summary>
     public static List<PlannedPart> ForAtlas(IEnumerable<PartSpec> parts, byte[] atlas, int atlasWidth, int atlasHeight,
-        AnchorOf? anchorOf = null, Action<PartSpec, string>? skipped = null)
+        AnchorOf? anchorOf = null, Action<PartSpec, string>? skipped = null, bool flat = false)
     {
         anchorOf ??= RegionGeometry.AnchorOf;
         var naming = new DumpNaming();
@@ -60,12 +65,12 @@ public static class DumpPlan
             RegionManifestEntry entry = DumpNaming.Entry(part.Atlas, fileName, part.AttachmentName, part.RegionName,
                 new PixelRect(part.Stored.X, part.Stored.Y, logicalWidth, logicalHeight),
                 part.Rotate, part.Degrees, part.OriginalWidth, part.OriginalHeight,
-                part.OffsetX, part.OffsetY, part.U, part.V, part.U2, part.V2);
+                part.OffsetX, part.OffsetY, part.U, part.V, part.U2, part.V2, flat);
 
             (float anchorX, float anchorY) = anchorOf(part, width, height);
             RegionAnchorFile anchor = RegionAnchorFile.ForDump(anchorX, anchorY, 0f);
 
-            planned.Add(new PlannedPart(part, fileName, DumpNaming.ManifestFile(part.Atlas, fileName),
+            planned.Add(new PlannedPart(part, fileName, DumpNaming.ManifestFile(part.Atlas, fileName, flat),
                 image, width, height, entry, anchor));
         }
         return planned;

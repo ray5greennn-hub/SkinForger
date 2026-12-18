@@ -291,10 +291,15 @@ public static class PackageMounts
                 if (!decodedOf.TryGetValue(package.FileName, out Decoded? decodedOther)) continue;
                 foreach (SfSkinFormat.PackageEntry other in decodedOther.Entries)
                 {
+                    // "other/<file>" is a loose picture; "other/<page>/<file>" is one piece of a page
+                    // the Dump cut up (2026-11-26). Both are mounted at the path they were packed with,
+                    // so the Main reads a mounted package's cut-up page exactly as it reads the
+                    // creator's own.
                     string[] parts = other.Path.Split('/', StringSplitOptions.RemoveEmptyEntries);
-                    if (parts.Length != 2 || !parts[0].Equals("other", StringComparison.OrdinalIgnoreCase)) continue;
-                    if (SfSkinFormat.IsCensoredName(parts[1])) continue;
-                    Put(files, times, otherRoot, parts[1], other.Data, package.WriteUtc);
+                    if (parts.Length is not (2 or 3) ||
+                        !parts[0].Equals("other", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (parts.Skip(1).Any(SfSkinFormat.IsCensoredName)) continue;
+                    Put(files, times, otherRoot, Path.Combine(parts.Skip(1).ToArray()), other.Data, package.WriteUtc);
                     anyOther = true;
                 }
             }

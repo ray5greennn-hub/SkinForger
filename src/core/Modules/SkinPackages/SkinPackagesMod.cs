@@ -213,6 +213,7 @@ public sealed class SkinPackagesMod : global::SkinForger.Core.SfModule
         FontHooks.Update(now);
         Hotkeys.Update();
         WheelScroll();
+        global::SkinForger.SkinPackages.TypingGuard.Pump();   // the Rewired patches, a few per frame (2026-11-29)
         UpdateTypingGuard();
     }
 
@@ -881,12 +882,18 @@ public sealed class SkinPackagesMod : global::SkinForger.Core.SfModule
             _extraLoading = Directory.Exists(SkinForgerPaths.LoadingPictures) ? UsedLoadingFiles(SkinForgerPaths.LoadingPictures) : new List<string>();
             // Images\Other: every picture the creator dumped there, with its sidecar. They belong to no
             // costume, so they travel as their own section rather than inside a skin folder.
+            // AllDirectories since 2026-11-26: a packed sprite page is dumped here as a FOLDER of small
+            // pictures plus its sprites.json, and a top-level-only sweep left every one of them out of
+            // the package -- the creator would have exported a skin that silently carried none of the
+            // work they had just done.
             string otherDir = Path.Combine(SkinForgerPaths.Creator, SeenTextures.OtherFolder);
             _extraOther = Directory.Exists(otherDir)
-                ? Directory.GetFiles(otherDir)
+                ? Directory.GetFiles(otherDir, "*", SearchOption.AllDirectories)
                     .Where(f => (f.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
                                  f.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) &&
-                                !SfSkinFormat.IsCensoredName(Path.GetFileName(f)))
+                                !Path.GetRelativePath(otherDir, f)
+                                     .Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                                     .Any(SfSkinFormat.IsCensoredName))
                     .OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList()
                 : new List<string>();
             // Sounds: only files named after a game sound (+ muted.txt) are packed.
@@ -957,7 +964,14 @@ public sealed class SkinPackagesMod : global::SkinForger.Core.SfModule
         var files = new List<(string, string)>();
         if (_includeFonts) foreach ((string language, string file) in _extraFonts) files.Add(($"text/Fonts/{language}/{Path.GetFileName(file)}", file));
         if (_includeLoading) foreach (string file in _extraLoading) files.Add(("loading/" + Path.GetFileName(file), file));
-        if (_includeOther) foreach (string file in _extraOther) files.Add(("other/" + Path.GetFileName(file), file));
+        // "other/<file>" for a loose picture, "other/<page>/<file>" for one piece of a cut-up page.
+        // PackageMounts unpacks both shapes.
+        if (_includeOther)
+        {
+            string otherRoot = Path.Combine(SkinForgerPaths.Creator, SeenTextures.OtherFolder);
+            foreach (string file in _extraOther)
+                files.Add(("other/" + Path.GetRelativePath(otherRoot, file).Replace(Path.DirectorySeparatorChar, '/'), file));
+        }
         if (_includeSounds)
             foreach ((string costume, string file) in _extraSounds.Where(f => SoundCostumes.Contains(f.Costume)))
                 files.Add(($"audio/{costume}/{Path.GetFileName(file)}", file));

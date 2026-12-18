@@ -1,6 +1,6 @@
 # 源码状态 / Source status
 
-*最后更新：2026-11-22*
+*最后更新：2026-12-18*
 
 ## 一句话
 
@@ -24,8 +24,10 @@ SkinForger 现在**不含任何上游代码**，以 **《SkinForger 使用条款
 两份同名类型同时在场会让按名字的反射绑定变得不确定。源码与说明见
 `src/PreviewOriginalContractRestore/`。
 
-**可复现构建**：本仓库 `src/core` 与 `src/main` 编译出来的两个 DLL，与正在分发的文件
-SHA256 逐字节一致（2026-11-22 核对；两个工程都设了 `DebugType none`）。步骤见 `docs/BUILD.md`。
+**可复现构建**：v1.2.0 包里的两个 DLL 就是本仓库 `src/core` 与 `src/main` 用
+`dotnet build -c Release` 编出来的（2026-12-18；两个工程都设了 `DebugType none`），
+SHA256 见 `RELEASE-HISTORY.md` 的「当前状态」。步骤见 `docs/BUILD.md`。
+同一台机器上重新编译应当得到同样的文件；换编译器版本或换机器则不保证逐字节相同。
 
 ## 「不含上游代码」是怎么核验的
 

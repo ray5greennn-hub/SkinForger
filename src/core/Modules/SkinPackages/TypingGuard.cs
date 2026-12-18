@@ -35,26 +35,108 @@ internal static class TypingGuard
     private static int _sessions;
     private static readonly Dictionary<string, int> Blocked = new(StringComparer.Ordinal);
 
+    // ------------------------------------------------------------ installing it without making anyone wait
+    //
+    // 2026-11-29, measured: Install cost 3.8 SECONDS of every launch and the player waited all of it
+    // before the game appeared. The first attempt spread layer 2 (148 Rewired query methods, one Harmony
+    // patch each) over several frames and kept the rest at start-up -- and the number said that guess was
+    // wrong: the 148 patches are 950 ms of it, while the eleven native detours and eleven managed
+    // wrappers, which "are quick", are 3160 ms.
+    //
+    // So nothing at all happens at start-up now. The work is cut into steps, one step per frame, each
+    // timed on its own, and the line at the end says what every step cost -- the next question ("which
+    // of those two is the slow one") is answered by the next log instead of by another guess.
+    //
+    // Nothing is left unprotected: the guard only matters once a SkinForger text field has focus, and
+    // Set(true) runs every step still outstanding before it turns the guard on.
+    private static readonly Queue<MethodInfo> Queued = new();
+    private static HarmonyLib.Harmony? _harmony;
+    private static int _rewired, _managed, _native;
+    private static int _step;
+    private static bool _said;
+    private const int PerFrame = 8;
+    private static readonly List<(string What, double Ms)> Cost = new();
+
     internal static int Install(HarmonyLib.Harmony harmony)
     {
-        int managed = 0, rewired = 0, native = 0;
-        var block = new HarmonyMethod(typeof(TypingGuard), nameof(BlockPrefix)) { priority = HarmonyLib.Priority.First };
-        const BindingFlags any = BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly;
+        _harmony = harmony;
+        MelonLogger.Msg($"{Prefix} starting in the background, a step per frame; it says so when it is ready");
+        return 0;   // nothing is installed yet: the "ready" line below carries the real numbers
+    }
 
+    private static HarmonyMethod BlockPatch =>
+        new HarmonyMethod(typeof(TypingGuard), nameof(BlockPrefix)) { priority = HarmonyLib.Priority.First };
+
+    /// <summary>One step of the installation, once per frame. Does nothing once it is done.</summary>
+    internal static void Pump()
+    {
+        if (_said || _harmony == null) return;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        switch (_step)
+        {
+            case 0:
+                PatchManagedInput();
+                Cost.Add(("Unity Input wrappers", clock.Elapsed.TotalMilliseconds));
+                break;
+            case 1:
+                _native = InstallNative();
+                Cost.Add(("native Unity input", clock.Elapsed.TotalMilliseconds));
+                break;
+            case 2:
+                QueueRewired();
+                Cost.Add(("finding the Rewired queries", clock.Elapsed.TotalMilliseconds));
+                break;
+            default:
+                for (int i = 0; i < PerFrame && Queued.Count > 0; i++)
+                    if (TryPatch(_harmony, Queued.Dequeue(), BlockPatch)) _rewired++;
+                Add("patching the Rewired queries", clock.Elapsed.TotalMilliseconds);
+                if (Queued.Count == 0) Say();
+                return;
+        }
+        _step++;
+    }
+
+    /// <summary>Everything still outstanding, now. Used when typing is about to start.</summary>
+    private static void Finish()
+    {
+        while (!_said && _harmony != null) Pump();
+    }
+
+    private static void Add(string what, double ms)
+    {
+        for (int i = 0; i < Cost.Count; i++)
+            if (Cost[i].What == what) { Cost[i] = (what, Cost[i].Ms + ms); return; }
+        Cost.Add((what, ms));
+    }
+
+    private static void PatchManagedInput()
+    {
+        const BindingFlags any = BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly;
         foreach (MethodInfo method in typeof(Input).GetMethods(any))
             if (method.ReturnType == typeof(bool) && method.Name is "GetKey" or "GetKeyDown" or "GetKeyUp" or "GetButton" or "GetButtonDown" or "GetButtonUp" or "get_anyKey" or "get_anyKeyDown")
-                if (TryPatch(harmony, method, block)) managed++;
+                if (TryPatch(_harmony!, method, BlockPatch)) _managed++;
+    }
 
+    private static void QueueRewired()
+    {
+        const BindingFlags any = BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly;
         foreach (Type type in new[] { typeof(Il2CppRewired.Player), typeof(Il2CppRewired.Controller), typeof(Il2CppRewired.Keyboard), typeof(Il2CppRewired.ReInput.ControllerHelper) })
             foreach (MethodInfo method in type.GetMethods(any))
                 if (method.ReturnType == typeof(bool) && !method.IsStatic &&
                     (method.Name.StartsWith("GetButton", StringComparison.Ordinal) || method.Name.StartsWith("GetNegativeButton", StringComparison.Ordinal) ||
                      method.Name.StartsWith("GetAny", StringComparison.Ordinal) || method.Name.StartsWith("GetKey", StringComparison.Ordinal)))
-                    if (TryPatch(harmony, method, block)) rewired++;
+                    Queued.Enqueue(method);
+    }
 
-        native = InstallNative();
-        MelonLogger.Msg($"{Prefix} ready: native Unity input={native}/11, Rewired queries={rewired}, Unity Input wrappers={managed}");
-        return managed + rewired + native;
+    private static void Say()
+    {
+        if (_said) return;
+        _said = true;
+        double total = 0;
+        foreach ((string _, double ms) in Cost) total += ms;
+        MelonLogger.Msg($"{Prefix} ready: native Unity input={_native}/11, Rewired queries={_rewired}, " +
+                        $"Unity Input wrappers={_managed} -- {total:0} ms in all, none of it on the start-up path " +
+                        $"({string.Join(", ", Cost.Select(entry => $"{entry.What} {entry.Ms:0}"))})");
     }
 
     private static bool TryPatch(HarmonyLib.Harmony harmony, MethodInfo method, HarmonyMethod prefix)
@@ -166,6 +248,7 @@ internal static class TypingGuard
     /// <summary>Called every frame with whether a SkinForger window has a focused text field.</summary>
     internal static void Set(bool typing)
     {
+        if (typing && Queued.Count > 0) Finish();   // never turn the guard on with half the queries unpatched
         if (typing == Active) return;
         Active = typing;
         try

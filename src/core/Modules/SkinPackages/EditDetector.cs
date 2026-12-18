@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace SkinForger.SkinPackages;
@@ -50,6 +50,10 @@ public static class EditDetector
             files.Add(png);
             string json = Path.ChangeExtension(png, ".json");
             if (File.Exists(json)) files.Add(json);
+            // A folder that keeps its anchors in one file: that file belongs in the package too, or the
+            // package arrives with the pictures and no placement at all (2026-12-07).
+            string folder = AnchorRecords.FolderFileOf(png);
+            if (File.Exists(folder) && !files.Contains(folder, StringComparer.OrdinalIgnoreCase)) files.Add(folder);
         }
         return files;
     }
@@ -68,17 +72,22 @@ public static class EditDetector
         if (originalSizes.TryGetValue(Path.GetRelativePath(root, png), out var original) && ReadPngSize(png, out int w, out int h) &&
             (w != original.W || h != original.H))
             return true;
-        if (SidecarCustomized(Path.ChangeExtension(png, ".json"))) return true;
+        if (SidecarCustomized(png)) return true;
         // Erased on purpose: a part the author wanted gone. Last, because it reads the whole image.
         return PngAlpha.IsFullyTransparent(png);
     }
 
-    private static bool SidecarCustomized(string json)
+    /// <summary>
+    /// True when the author moved, scaled or turned this picture in its record -- its own sidecar, or its
+    /// entry in the folder's one anchors.json (2026-12-07: a folded folder's tweaks were invisible here,
+    /// so an image the author had nudged could count as untouched and be left out).
+    /// </summary>
+    private static bool SidecarCustomized(string png)
     {
-        if (!File.Exists(json)) return false;
         try
         {
-            using JsonDocument document = JsonDocument.Parse(File.ReadAllText(json));
+            using JsonDocument? document = AnchorRecords.Open(png);
+            if (document == null) return false;
             JsonElement root = document.RootElement;
             static double Get(JsonElement e, string name, double fallback) =>
                 e.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : fallback;

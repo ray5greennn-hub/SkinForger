@@ -1,4 +1,4 @@
-using System.Reflection;
+﻿using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using HarmonyLib;
@@ -135,8 +135,8 @@ internal static class PlacementCanvasClamp
                 }
             }
             if (!ReadPngSize(png, out w, out h)) return false;
-            string json = Path.ChangeExtension(png, ".json");
-            if (File.Exists(json) && JsonNode.Parse(File.ReadAllText(json)) is JsonObject node)
+            // The sidecar, or this picture's entry in the folder's one anchors.json (2026-12-07).
+            if (AnchorRecords.Text(png) is { } record && JsonNode.Parse(record) is JsonObject node)
             {
                 if (node["anchorX"]?.GetValue<double>() is { } x) anchorX = (float)x;
                 if (node["anchorY"]?.GetValue<double>() is { } y) anchorY = (float)y;

@@ -197,6 +197,13 @@ public static class AtlasOwnershipManager
 
         state.UpdatesRemaining = 2;
         ApplyOverrides(state, bindings);
+        // The override dictionary is only CONSULTED when the renderer next rebuilds its mesh and its
+        // material array. While a song is paused that never happens, so the MeshRenderer goes on holding
+        // the material of the previous apply -- which RestoreOverrides has just DESTROYED, and a destroyed
+        // material draws nothing. That is the "pressed Reload while paused and the character vanished until
+        // I hit a note" report of 2026-11-24: the note was simply the first frame after the pause, when the
+        // rebuild finally ran. Asking for the rebuild here makes the change visible in the same frame.
+        Redraw(state.Renderer);
         if (state.Callback != null) return;
         SkeletonRenderer.SkeletonRendererDelegate callback = (Action<SkeletonRenderer>)OnMeshAndMaterialsUpdated;
         state.Callback = callback;
@@ -342,6 +349,34 @@ public static class AtlasOwnershipManager
         if (state.UpdatesRemaining <= 0) Detach(state);
     }
 
+    /// <summary>
+    /// Makes a renderer rebuild its mesh and its material array NOW, instead of on its next frame.
+    ///
+    /// Spine hands the MeshRenderer its materials once per rebuild, reading CustomMaterialOverride as it
+    /// goes. Writing into that dictionary therefore changes nothing on screen by itself. Every caller here
+    /// has just swapped or destroyed a material the renderer is still holding, so every one of them needs
+    /// the rebuild to happen before the next thing the player looks at -- and during a pause there is no
+    /// next frame to wait for.
+    ///
+    /// LateUpdate() does nothing unless the renderer's UpdateMode is FullUpdate (that is how Spine stops
+    /// off-screen skeletons costing anything), so the mode is forced for the one call and put straight
+    /// back. This only regenerates the mesh from the pose the skeleton already holds: no animation is
+    /// advanced, and a paused character stays in exactly the frame it was paused on.
+    /// </summary>
+    public static void Redraw(SkeletonRenderer? renderer)
+    {
+        try
+        {
+            if (renderer == null || renderer.Pointer == IntPtr.Zero) return;
+            UpdateMode was = renderer.UpdateMode;
+            bool forced = was != UpdateMode.FullUpdate;
+            if (forced) renderer.UpdateMode = UpdateMode.FullUpdate;
+            try { renderer.LateUpdate(); }
+            finally { if (forced) renderer.UpdateMode = was; }
+        }
+        catch (Exception) { /* a renderer the game is tearing down cannot be redrawn, and need not be */ }
+    }
+
     private static bool IsAlive(RendererState state)
     {
         try { return state.Renderer != null && state.Renderer.Pointer != IntPtr.Zero; }
@@ -369,6 +404,10 @@ public static class AtlasOwnershipManager
             UnityEngine.Object.Destroy(texture);
         }
         state.RuntimeAtlases.Clear();
+        // Same reason as in Bind: the renderer is still holding the private material that RestoreOverrides
+        // destroyed a moment ago. Without a rebuild right now, a paused character is invisible until the
+        // game resumes -- both after a Reload and after "back to the game's own art".
+        if (IsAlive(state)) Redraw(state.Renderer);
     }
 
     private static void RestoreAttachments(RendererState state)

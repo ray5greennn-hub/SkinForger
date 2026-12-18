@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System;
 namespace SkinForger.Main.Pure;
 
@@ -88,8 +88,15 @@ public sealed class DumpNaming
     /// <summary>Forgets what has been used (a new dump of a costume starts its numbering from scratch).</summary>
     public void Reset() => _taken.Clear();
 
-    /// <summary>The manifest's "file" value: "&lt;atlas&gt;\&lt;file&gt;.png", always with a backslash.</summary>
-    public static string ManifestFile(string atlas, string fileName) => atlas + "\\" + fileName;
+    /// <summary>
+    /// The manifest's "file" value. A costume keeps the frozen two-segment shape
+    /// "&lt;atlas&gt;\&lt;file&gt;.png"; a LOOSE PAGE (Others) is flat, because its folder already IS the page
+    /// and repeating the page name inside it only cost the creator a second double-click (2026-12-07,
+    /// user: "有两个 1110 你可以看见，这样我就得点两次鼠标"). Reading tolerates both shapes forever:
+    /// folders dumped before that day are nested and must keep working.
+    /// </summary>
+    public static string ManifestFile(string atlas, string fileName, bool flat = false) =>
+        flat ? fileName : atlas + "\\" + fileName;
 
     /// <summary>
     /// Builds the manifest entry of a part. <paramref name="fileName"/> comes from
@@ -97,9 +104,9 @@ public sealed class DumpNaming
     /// </summary>
     public static RegionManifestEntry Entry(string atlas, string fileName, string attachmentName, string regionName,
         PixelRect packedRect, bool rotate, int degrees, int originalWidth, int originalHeight,
-        float offsetX, float offsetY, float u, float v, float u2, float v2) => new()
+        float offsetX, float offsetY, float u, float v, float u2, float v2, bool flat = false) => new()
         {
-            File = ManifestFile(atlas, fileName),
+            File = ManifestFile(atlas, fileName, flat),
             Atlas = atlas,
             AttachmentName = attachmentName,
             RegionName = regionName,
@@ -127,11 +134,16 @@ public sealed class DumpNaming
     public static bool IsPartImage(string relativePath)
     {
         string[] parts = (relativePath ?? string.Empty).Replace('/', '\\').Split('\\', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length != 2) return false;
-        if (!parts[1].EndsWith(".png", StringComparison.OrdinalIgnoreCase)) return false;
-        if (parts[0].Equals(ReplacedFolder, StringComparison.OrdinalIgnoreCase)) return false;
-        if (parts[0].Equals(ThumbnailFolder, StringComparison.OrdinalIgnoreCase)) return false;
-        return !IsCensoredName(parts[0]) && !IsCensoredName(parts[1]);
+        // One segment: a loose page's flat folder, where the folder itself is the page. Two: a costume's
+        // atlas folder. Anything deeper is not a part.
+        if (parts.Length is not (1 or 2)) return false;
+        if (!parts[^1].EndsWith(".png", StringComparison.OrdinalIgnoreCase)) return false;
+        if (parts.Length == 2)
+        {
+            if (parts[0].Equals(ReplacedFolder, StringComparison.OrdinalIgnoreCase)) return false;
+            if (parts[0].Equals(ThumbnailFolder, StringComparison.OrdinalIgnoreCase)) return false;
+        }
+        return !IsCensoredName(parts[0]) && !IsCensoredName(parts[^1]);
     }
 
     /// <summary>The censored-content rule, the same word HexieBlock and the package exporter use.</summary>

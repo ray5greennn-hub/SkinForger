@@ -163,7 +163,8 @@ def costume_images(layout, chosen):
 
 # Folders under Images\ that are NOT costumes and have no manifest by design.
 NOT_A_COSTUME = {
-    'Cursor': "SkinForger.Core's own cursor replacement (CursorDump); SeenTextures skips this folder",
+    'Cursor': "the mouse pointer: Core's CursorDump writes MouseIcon.png here and Main's CursorSkin "
+              "reads it back on every Reload (2026-11-24); SeenTextures skips this folder",
 }
 
 

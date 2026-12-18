@@ -113,6 +113,36 @@ def declaring_types(module, wanted):
     return found, every
 
 
+# An entry point the Main HANDS OVER instead of calling at start-up: it calls the replacement named here,
+# and the runtime itself calls the real one the first time it is needed. BOTH halves are checked, so this
+# is a different shape of call rather than a pardon.
+# 2026-11-29: ReplacedBackup.Initialize walks and hashes the whole Images tree (3078 files, 1.9 s of every
+# launch) for a guard that only has to exist by the time something WRITES. The Main calls Prepare; every
+# write, backup and Reload goes through ReplacedBackup.EnsureReady, which calls Initialize there.
+DEFERRED = {
+    ("ReplacedBackup", "Initialize"): "Prepare",
+}
+
+
+def handed_over(module, called, owners):
+    """True when the Main calls the replacement AND the runtime itself calls the entry point."""
+    replacement = DEFERRED.get((module, called))
+    if not replacement:
+        return False
+    if not any(re.search(owner + r"\s*\.\s*" + replacement + r"\s*\(", authored_text) for owner in owners):
+        return False
+    for folder, dirs, files in os.walk(os.path.join(src, module)):
+        if any(part in folder for part in ("obj", "bin", "Build", "Tests")):
+            continue
+        for name in files:
+            if not name.endswith(".cs"):
+                continue
+            with open(os.path.join(folder, name), encoding="utf-8-sig", errors="replace") as handle:
+                if re.search(r"(?<![.\w])" + called + r"\s*\(", handle.read()):
+                    return True
+    return False
+
+
 rows = []
 for folder, dirs, files in os.walk(src):
     if "Backups" in folder or "obj" in folder or "bin" in folder:
@@ -139,6 +169,8 @@ for folder, dirs, files in os.walk(src):
         # not which of its classes the member was found in.
         qualified = any(re.search(r'\b' + re.escape(owner) + r'\s*\.\s*' + re.escape(called) + r'\s*\(',
                                   authored_text) for owner in (types or sorted(every_type)))
+        if not qualified:
+            qualified = handed_over(module, called, types or sorted(every_type))
         rows.append((module, called, qualified, types))
 
 
