@@ -15,12 +15,16 @@
 
 | 文件 | SHA256 | 来源 |
 |---|---|---|
-| `SkinForger.Core.dll` | `B8FAFCA8…` | `src/core/`（Release 构建） |
-| `SkinForger.Melon.dll` | `8407A7C9…` | `src/main/`（Release 构建） |
-| `SkinForger_MuseDashWatchdog.exe` | `88CD5E31…` | `src/Watchdog/Program.cs` |
+| `SkinForger.Core.dll` | `392803727CC4C87C…` | `src/core/`，逐字节可复现 |
+| `SkinForger.Melon.dll` | `295FB9B375F0C539…` | `src/main/`，逐字节可复现 |
+| `SkinForger_MuseDashWatchdog.exe` | `88CD5E316F95A803…` | `src/Watchdog/Program.cs` |
 
 这三个文件就是 v1.2.0 包里的那三个，也是作者本机正在跑的那三个。
-两个 DLL 由本仓库 `src/` 用 `dotnet build -c Release` 编出来，源码与它们一一对应。
+两个 DLL 由本仓库 `src/` 用 **`dotnet build`**（默认配置）编出来，SHA256 与上表逐字节一致。
+
+> **用默认配置编，不要加 `-c Release`。** 2026-12-18 试过一次 Release 构建：源码一模一样，
+> 符号表比对下来只差 `DebuggerBrowsable` 这类调试属性，但游戏在读取界面卡死（日志停在
+> 角色皮肤即将开始套用的那一步）。原因还没查清，在查清之前，发布包一律用默认配置。
 
 ## 重要节点
 
