@@ -216,17 +216,12 @@ SkinForger is free and always will be. If it made your game more fun, you can bu
 
 ## Changelog
 
-### Next (not released yet)
-
-**Fixed**
-
-- In the Preview window every animation played the same idle. Each one now actually plays.
-
 ### 1.2.0
 
 **Fixed**
 
 - The replaced mouse cursor turned back into the game's own during start-up. Fixed.
+- In the Preview window every animation played the same idle. Each one now actually plays.
 
 **New**
 

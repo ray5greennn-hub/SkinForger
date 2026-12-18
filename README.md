@@ -104,17 +104,11 @@ Close the game and delete the `Muse Dash\Mods\SkinForger` folder. SkinForger doe
 
 ## 更新记录 / Changelog
 
-### 下一版（还没发布） / Next (not released yet)
+### 1.2.0
 
 **修复 / Fixed**
 
 - 预览窗口里选哪个动作都播成同一个待机，现在每个动作都会真的播出来。
-- In the Preview window every animation played the same idle. Each one now actually plays.
-
-### 1.2.0
-
-**修复**
-
 - 换过的鼠标指针会在启动途中变回游戏原版，现在不会了。
 
 **新增**
@@ -127,6 +121,7 @@ Close the game and delete the `Muse Dash\Mods\SkinForger` folder. SkinForger doe
 **Fixed**
 
 - The replaced mouse cursor turned back into the game's own during start-up. Fixed.
+- In the Preview window every animation played the same idle. Each one now actually plays.
 
 **New**
 
