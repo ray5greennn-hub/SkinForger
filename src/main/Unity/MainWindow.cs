@@ -82,6 +82,34 @@ public static class MainWindow
     }
 
     /// <summary>
+    /// Opens a folder in Explorer. Every Dump ends with this, so the pictures that were just written are
+    /// in front of the creator instead of being somewhere to go and find (2026-12-18, asked for).
+    ///
+    /// <paramref name="status"/> false leaves the window's status line alone: after a Dump it already says
+    /// what was written and where, and that sentence is worth more than "Opened ...".
+    /// </summary>
+    private static void OpenFolder(string folder, bool status = true)
+    {
+        try
+        {
+            if (folder.Length == 0) { if (status) _status = "That folder is not known yet."; return; }
+            Directory.CreateDirectory(folder);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = folder,
+                UseShellExecute = true,
+            });
+            if (status) _status = "Opened " + folder;
+        }
+        catch (Exception exception)
+        {
+            MelonLogger.Warning($"{Prefix} the folder could not be opened: " +
+                                exception.GetBaseException().Message);
+            if (status) _status = "The folder could not be opened - see the log.";
+        }
+    }
+
+    /// <summary>
     /// Opens SkinForger\SkinCreator in Explorer. The folder is created first: a creator who has never
     /// dumped anything would otherwise press this and have nothing happen.
     /// </summary>
@@ -297,6 +325,7 @@ public static class MainWindow
             _status = written > 0
                 ? $"{row.Name}: {written} image(s) written to SkinCreator\\Images\\{row.Name}"
                 : $"{row.Name}: nothing was written - see the log";
+            if (written > 0) OpenFolder(Path.Combine(_layout.Images, row.Name), status: false);
         }
         catch (Exception exception)
         {
@@ -314,6 +343,7 @@ public static class MainWindow
             SkinForgerMod.ReloadSkins();
             SkinForgerMod.ReloadAssets();
             _status = $"{written} image(s) written to SkinCreator\\Images";
+            if (written > 0) OpenFolder(_layout.Images, status: false);
         }
         catch (Exception exception)
         {
@@ -403,6 +433,7 @@ public static class MainWindow
             _status = written > 0
                 ? $"{row.Name}: {written} file(s) written to SkinCreator\\Images\\{row.Name}"
                 : $"{row.Name}: nothing was written - see the log";
+            if (written > 0) OpenFolder(Path.Combine(_layout.Images, row.Name), status: false);
         }
         catch (Exception exception)
         {
@@ -420,6 +451,7 @@ public static class MainWindow
             SkinForgerMod.ReloadSkins();
             SkinForgerMod.ReloadAssets();
             _status = $"{written} file(s) written to SkinCreator\\Images";
+            if (written > 0) OpenFolder(_layout.Images, status: false);
         }
         catch (Exception exception)
         {
@@ -476,7 +508,7 @@ public static class MainWindow
         SkinForger.SelectionThumbnail.SelectionThumbnailManager.Reload();
         global::SkinForger.SkinForgerMod.ReloadAssets();   // drop the composed atlases: the next sweep reads the edited PNGs
         SkinForger.Preview.PreviewManager.AfterHostReload();
-        _status = "Reloaded.";
+        _status = "Reloaded." + ArtNobodyReads();
     }
 
     private static void DeselectAll()
@@ -490,6 +522,57 @@ public static class MainWindow
         RuntimeAtlas.Forget();
         OtherTextures.Forget();
         _status = "Everything is showing the game's own art.";
+    }
+
+    /// <summary>
+    /// A Dump is the first half of editing: the author asks for the pictures back in order to change them.
+    /// The ReloadSkins inside the Dump has already put the row on the folder it just wrote
+    /// (SkinForgerMod.UseOwnArtWhereItExists) -- all that is left here is to put it on screen, so the
+    /// author does not have to press anything else to see where they now stand.
+    ///
+    /// 2026-12-18: the row used to stay on Original, which made the second half of editing silent -- the
+    /// edited PNG was read by nobody and Reload answered "Reloaded." all the same.
+    /// </summary>
+    private static bool ApplyIfOwnArt(CostumeRow row)
+    {
+        try
+        {
+            if (_selections == null) return false;
+            if (_selections.Get(row.Index, row.Elfin) == SelectionStore.Original) return false;
+            int atlases = SkeletonHooks.ApplyCostume(row.Index, row.Elfin, _layout, _selections);
+            MelonLogger.Msg($"{Prefix} {row.Name} is on its own folder after the dump " +
+                            $"({atlases} atlas(es) rebuilt); an edit there shows after Reload");
+            return true;
+        }
+        catch (Exception exception)
+        {
+            MelonLogger.Warning($"{Prefix} {row.Name}: the dumped folder could not be put on screen - " +
+                                exception.GetBaseException().Message);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The costumes whose own folder is sitting unread because the row is on Original. "Reloaded." used to
+    /// be the whole answer an author got after editing a picture that nothing reads, and Original means
+    /// exactly that: nothing is read (2026-12-18).
+    /// </summary>
+    private static string ArtNobodyReads()
+    {
+        try
+        {
+            var waiting = new List<string>();
+            foreach (bool elfin in new[] { false, true })
+                foreach (CostumeRow row in RowsOf(elfin))
+                    if (row.IsOriginal && row.HasEdited) waiting.Add(row.Name);
+            if (waiting.Count == 0) return string.Empty;
+            string names = string.Join(", ", waiting);
+            MelonLogger.Msg($"{Prefix} your own folder is not being read for: {names} " +
+                            "(you set that row to the game's own art by hand this session)");
+            return $" {waiting.Count} costume(s) are still on the game's own art, because you set them " +
+                   $"that way: {names}.";
+        }
+        catch (Exception) { return string.Empty; }
     }
 
     /// <summary>
@@ -514,6 +597,11 @@ public static class MainWindow
                 ? $"{row.Name}: {written} image(s) written to SkinCreator\\Images\\{row.Name}"
                 : $"{row.Name}: nothing was written - see the log";
             MelonLogger.Msg($"{Prefix} dump of {row.Name}: {written} image(s)");
+            if (written > 0)
+            {
+                if (ApplyIfOwnArt(row)) _status += " -- and the row is now on that folder";
+                OpenFolder(SkinForgerMod.GetDumpSkinDirectory(row.Index, row.Elfin), status: false);
+            }
         }
         catch (Exception exception)
         {
@@ -532,6 +620,7 @@ public static class MainWindow
             SkinForgerMod.ReloadSkins();
             SkinForgerMod.ReloadAssets();
             _status = $"{written} image(s) written to SkinCreator\\Images";
+            if (written > 0) OpenFolder(_layout.Images, status: false);
         }
         catch (Exception exception)
         {
@@ -543,8 +632,39 @@ public static class MainWindow
     // ------------------------------------------------------------------ model
 
     internal static List<CostumeRow> RowsOf(bool elfin) =>
-        WindowModel.Rows(GameRoster.Of(elfin), elfin, _layout.Images,
+        WindowModel.Rows(IdentityNamed(GameRoster.Of(elfin), elfin), elfin, _layout.Images,
             SkinFoldersOf, index => _selections?.Get(index, elfin) ?? SelectionStore.Original);
+
+    /// <summary>
+    /// The roster with every row named the way the REST of SkinForger names that costume: through
+    /// GetCostumeName, which SkinForger.Core postfixes to keep the game's own English name when the
+    /// player has renamed the costume in SkinCreator\Text.
+    ///
+    /// Reading the table text straight -- which is what GameRoster hands over, replacements and all --
+    /// made the row show the renamed text AND look the costume's skins up under it. A renamed costume
+    /// therefore lost every skin button it had: the Lilith row read "Red Hood...?" with nothing beside
+    /// it but Original and Dump, while SkinCreator\Images\Lilith sat there unread, and a Dump from that
+    /// row wrote into Images\Lilith where the row could never offer it back (2026-12-18).
+    /// </summary>
+    private static IReadOnlyList<RosterEntry> IdentityNamed(IReadOnlyList<RosterEntry> roster, bool elfin)
+    {
+        var named = new List<RosterEntry>(roster.Count);
+        foreach (RosterEntry entry in roster)
+        {
+            string identity;
+            try { identity = SkinForgerMod.GetCostumeName(entry.Index, elfin); }
+            catch (Exception) { identity = string.Empty; }
+            if (identity.Length == 0 || identity == entry.Name) { named.Add(entry); continue; }
+            if (_renamedLogged.Add((elfin ? "e" : "c") + entry.Index))
+                MelonLogger.Msg($"{Prefix} row {entry.Index} is \"{identity}\" (the game's own name); " +
+                                $"the text shows \"{entry.Name}\"");
+            named.Add(entry with { Name = identity });
+        }
+        return named;
+    }
+
+    /// <summary>Costumes whose renaming has been said once, so the log does not repeat it every frame.</summary>
+    private static readonly HashSet<string> _renamedLogged = new(StringComparer.Ordinal);
 
     /// <summary>
     /// The skins a costume can be set to, lowest position first: SkinForgerMod.Skins, which holds the

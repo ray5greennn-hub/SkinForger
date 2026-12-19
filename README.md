@@ -106,29 +106,24 @@ Close the game and delete the `Muse Dash\Mods\SkinForger` folder. SkinForger doe
 
 ### 1.2.0
 
-**修复 / Fixed**
+- 修复了预览窗口无论选哪个动作都会播成同一个静态待机。
+- 修复了换过的鼠标指针会在启动途中变回游戏原版。
+- 新增导出敌人与背景的选项（敌人和背景只保证能导出，能不能换上我没测过）。
 
-- 预览窗口里选哪个动作都播成同一个待机，现在每个动作都会真的播出来。
-- 换过的鼠标指针会在启动途中变回游戏原版，现在不会了。
+- Fixed: every animation in the Preview window played the same still idle.
+- Fixed: the replaced mouse cursor turned back into the game's own during start-up.
+- New: dump enemies and backgrounds (dumping only — replacing them is untested).
 
-**新增**
+### 1.2.1
 
-- 导出敌人：窗口里多了 **Enemies** 一栏。
-- 导出背景：窗口里多了 **Backgrounds** 一栏（打歌地图和主界面背景）。
+- 修复了启动卡死的问题。
+- 新增 Dump 后自动打开对应文件夹。
+- 优化了 Reload（有自己的图就自动启用，不用再点 Edited）。
 
-> 敌人和背景只保证能导出，能不能换上我没测过。
+- Fixed: the game froze on start-up.
+- New: a Dump now opens the folder it wrote.
+- Reload improved: a costume you have pictures for is used without clicking Edited.
 
-**Fixed**
-
-- The replaced mouse cursor turned back into the game's own during start-up. Fixed.
-- In the Preview window every animation played the same idle. Each one now actually plays.
-
-**New**
-
-- Dump enemies: a new **Enemies** list in the window.
-- Dump backgrounds: a new **Backgrounds** list (the maps songs are played on, and the main menu).
-
-> Enemies and backgrounds are guaranteed to dump only — replacing them is untested.
 
 ---
 

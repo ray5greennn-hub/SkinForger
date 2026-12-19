@@ -1,4 +1,4 @@
-﻿using System.Reflection;
+using System.Reflection;
 using Il2CppSpine;
 using Il2CppSpine.Unity;
 using MelonLoader;
@@ -394,6 +394,7 @@ public sealed class SkinForgerMod : MelonMod
         // the folder Core redirects its skins root to, which is Images; that is what the state file says
         // and what the authored Main's own MainLayout calls "Main's skins root".
         Start("ReplacedBackup", () => ReplacedBackup.Prepare(Layout.Images));
+        UseOwnArtWhereItExists();
         MelonLogger.Msg($"{Prefix} reloaded: {Selections.Count(false)} character and {Selections.Count(true)} elfin selections");
     }
 
@@ -1560,12 +1561,115 @@ public sealed class SkinForgerMod : MelonMod
     /// </summary>
     public static void SetSelection(int index, int position, bool elfin)
     {
+        Hold(index, elfin, position < 0);
         Selections.Live(elfin)[index] = position;
         SaveSelection(Selections.Live(elfin), elfin ? _savedElfinsPath : _savedCharactersPath);
     }
 
     /// <summary>Puts every character and elfin back to the game's own art.</summary>
-    public static void DeselectAll() => Selections.Clear();
+    public static void DeselectAll()
+    {
+        // Held, or the next Reload would put every one of them straight back (UseOwnArtWhereItExists).
+        // "Clear Selection" means the game's own art until the author says otherwise.
+        foreach (bool elfin in Sides)
+            foreach (RosterEntry entry in GameRoster.Of(elfin))
+                Hold(entry.Index, elfin, true);
+        Selections.Clear();
+    }
+
+    /// <summary>Characters, then elfins: the two halves every roster rule walks.</summary>
+    private static readonly bool[] Sides = { false, true };
+
+    /// <summary>
+    /// The costumes the author put back on the game's own art BY HAND in this session. They are the one
+    /// thing <see cref="UseOwnArtWhereItExists"/> leaves alone, so comparing a skin against the original
+    /// still survives a Reload. Forgotten when the game restarts, which is where "by hand" ends.
+    /// </summary>
+    private static readonly HashSet<string> _heldOriginal = new(StringComparer.Ordinal);
+
+    private static void Hold(int index, bool elfin, bool held)
+    {
+        string key = (elfin ? "e" : "c") + index.ToString();
+        if (held) _heldOriginal.Add(key); else _heldOriginal.Remove(key);
+    }
+
+    private static bool IsHeldOriginal(int index, bool elfin) =>
+        _heldOriginal.Contains((elfin ? "e" : "c") + index.ToString());
+
+    /// <summary>Stops <see cref="UseOwnArtWhereItExists"/> from running inside its own save.</summary>
+    private static bool _choosingOwnArt;
+
+    /// <summary>
+    /// Every costume the author has pictures for is set to those pictures, unless they put that row back
+    /// on the game's own art by hand this session.
+    ///
+    /// 2026-12-19, the author: "如果 skincreator 里面有对应的图，点击 reload 后应该自动切换成 edited 才对."
+    /// He is right. A folder under SkinCreator\Images exists because someone dumped that costume in order
+    /// to work on it, and Original means nothing in it is read -- so the old rule ("a choice only ever
+    /// changes on a click") made the normal way of working end in a picture nobody reads and a Reload that
+    /// answered "Reloaded." all the same. The click carried no information; this makes it unnecessary.
+    ///
+    /// Runs from ReloadSkins, which is both the window's Reload button and start-up (and Core after it
+    /// mounts packages), so a restart needs no click either. The folder has to hold at least one picture:
+    /// an empty folder is not work. Nothing is applied here -- the sweep and the Reload that follows do
+    /// that -- so this is safe while the game is still starting.
+    /// </summary>
+    private static void UseOwnArtWhereItExists()
+    {
+        if (_choosingOwnArt) return;
+        _choosingOwnArt = true;
+        try
+        {
+            var turnedOn = new List<string>();
+            var held = new List<string>();
+            foreach (bool elfin in Sides)
+            {
+                bool changed = false;
+                foreach (RosterEntry entry in GameRoster.Of(elfin))
+                {
+                    if (Selections.Get(entry.Index, elfin) != SelectionStore.Original) continue;
+                    string costume = GetCostumeName(entry.Index, elfin);
+                    if (costume.Length == 0) continue;
+                    if (!Skins.TryGetValue(costume, out List<string>? list) || list.Count == 0) continue;
+                    if (!HasOwnPictures(list[0])) continue;
+                    if (IsHeldOriginal(entry.Index, elfin)) { held.Add(costume); continue; }
+                    Selections.Live(elfin)[entry.Index] = 0;
+                    turnedOn.Add(costume);
+                    changed = true;
+                }
+                // One write per side, through SaveSelection so Core's two patches still run.
+                if (changed) SaveSelection(Selections.Live(elfin), elfin ? _savedElfinsPath : _savedCharactersPath);
+            }
+            if (turnedOn.Count > 0)
+                MelonLogger.Msg($"{Prefix} using your own pictures for {turnedOn.Count}: {string.Join(", ", turnedOn)}");
+            if (held.Count > 0)
+                MelonLogger.Msg($"{Prefix} left on the game's own art, because you set it so: {string.Join(", ", held)}");
+        }
+        catch (Exception exception)
+        {
+            MelonLogger.Warning($"{Prefix} your own pictures could not be turned on: {exception.GetBaseException().Message}");
+        }
+        finally { _choosingOwnArt = false; }
+    }
+
+    /// <summary>
+    /// Whether a costume folder holds work of the author's: one atlas folder, or a picture lying in it
+    /// (a flat loose-page folder). An empty folder is left on the game's own art -- it says nothing about
+    /// what the author wants -- and so is one holding nothing but SkinSwitchIcons, which Core writes by
+    /// itself for whichever costume the selection screen shows and which is therefore no sign that anybody
+    /// dumped this costume. Shallow on purpose: ReloadSkins runs at start-up and on every Reload, and a
+    /// recursive sweep of every costume folder would be paid for there (2026-12-19).
+    /// </summary>
+    private static bool HasOwnPictures(string folder)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(folder) || !SkinFiles.DirectoryExists(folder)) return false;
+            return MainLayout.HoldsOwnWork(SkinFiles.GetDirectories(folder),
+                                           SkinFiles.GetFiles(folder, "*.png", SearchOption.TopDirectoryOnly));
+        }
+        catch (Exception) { return false; }
+    }
 
     /// <summary>The English name of a character / elfin, which is how a costume is identified everywhere.</summary>
     public static string GetCostumeName(int index, bool elfin) => Roster.NameAt(GameRoster.Of(elfin), index);

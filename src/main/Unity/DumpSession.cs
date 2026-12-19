@@ -107,8 +107,11 @@ public static class DumpSession
         // char_1_cheer is 38 pictures of one girl cheering, which is frame-by-frame work whatever the page
         // is called -- and the "_cat" name rule only ever fits a character's atlas, never a page nobody
         // owns. One page, one folder, one anchors.json.
-        bool oneFile = SkinFiles.Exists(Path.Combine(atlasFolder, FolderAnchorFile.FileName)) ||
-                       flat ||
+        // 2026-12-18: an anchors.json ALREADY IN THE FOLDER used to be reason enough to keep writing
+        // one -- which meant a folder folded by yesterday's rule could never come back, however Spine it
+        // was. What the folder is, not what an earlier Dump left in it, decides now; the unfold below
+        // brings the leftovers back out into one JSON per image.
+        bool oneFile = flat ||
                        DumpNaming.IsFrameByFrameAtlas(atlas) ||
                        (SkinForgerMod.FolderKeepsAnchorsInOneFile?.Invoke(atlasFolder) ?? false);
         var folderEntries = new List<(string Key, System.Text.Json.Nodes.JsonObject Entry)>();
@@ -179,6 +182,9 @@ public static class DumpSession
         if (folderEntries.Count > 0) FolderAnchorFile.WriteEntries(atlasFolder, folderEntries);
         if (folded > 0)
             MelonLogger.Msg($"{Prefix} {costume}/{atlas}: {folded} per-image anchor file(s) folded into {FolderAnchorFile.FileName}");
+        int unfolded = Unfold(oneFile, atlasFolder, problems);
+        if (unfolded > 0)
+            MelonLogger.Msg($"{Prefix} {costume}/{atlas}: {FolderAnchorFile.FileName} split into {unfolded} per-image anchor file(s)");
         if (kept > 0) problems.Add($"{kept} image(s) were already there and were left alone (a Dump never overwrites your drawings)");
 
         string manifestPath = Path.Combine(folder, RegionManifest.FileName);
@@ -196,6 +202,51 @@ public static class DumpSession
         MelonLogger.Msg($"{Prefix} {costume}/{atlas}: {written} written, {kept} kept, of {parts.Count} parts in {clock.ElapsedMilliseconds} ms -> {folder}" +
                         (problems.Count > 0 ? $"  ({problems.Count} problem(s))" : string.Empty));
         return new DumpResult(costume, atlas, parts.Count, written, folder, problems);
+    }
+
+    /// <summary>
+    /// The reverse of the fold above: a folder that is NOT frame-by-frame but still holds an anchors.json
+    /// from an older rule gets one JSON per image back, and the folder file goes.
+    ///
+    /// Every entry is carried over as it stands -- an author who moved a part by hand keeps that move --
+    /// and an image that already has its own JSON is left alone, because a per-image file always wins over
+    /// the folder file and overwriting it would undo an edit. The folder file is only deleted once every
+    /// entry it holds has somewhere else to live; an entry that could not be written keeps it alive.
+    /// </summary>
+    private static int Unfold(bool oneFile, string atlasFolder, List<string> problems)
+    {
+        if (oneFile || atlasFolder.Length == 0) return 0;
+        string folderFile = Path.Combine(atlasFolder, FolderAnchorFile.FileName);
+        if (!File.Exists(folderFile)) return 0;
+
+        int unfolded = 0, left = 0;
+        try
+        {
+            if (System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(folderFile)) is not System.Text.Json.Nodes.JsonObject root ||
+                root["parts"] is not System.Text.Json.Nodes.JsonObject parts)
+                return 0;
+            foreach (string key in parts.Select(pair => pair.Key).ToList())
+            {
+                // The key is the image's name without its extension; ".png" only names the file the
+                // sidecar sits beside, and RegionAnchorFile.PathOf turns it back into "<key>.json".
+                string image = Path.Combine(atlasFolder, key + ".png");
+                if (File.Exists(RegionAnchorFile.PathOf(image))) continue;
+                RegionAnchorFile? carried = FolderAnchorFile.ReadEntryAsSidecar(image);
+                if (carried == null) { left++; continue; }
+                try { carried.Write(image); unfolded++; }
+                catch (Exception exception)
+                {
+                    left++;
+                    problems.Add($"{key}.json could not be written out of {FolderAnchorFile.FileName}: {exception.GetBaseException().Message}");
+                }
+            }
+            if (left == 0) File.Delete(folderFile);
+        }
+        catch (Exception exception)
+        {
+            problems.Add($"{FolderAnchorFile.FileName} could not be split: {exception.GetBaseException().Message}");
+        }
+        return unfolded;
     }
 
     /// <summary>

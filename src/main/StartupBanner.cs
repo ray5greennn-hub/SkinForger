@@ -13,7 +13,7 @@ namespace SkinForger;
 internal static class StartupBanner
 {
     private const string Author = "雷茂教主Ray5Green";
-    private const string FallbackVersion = "1.2.0";
+    private const string FallbackVersion = "1.2.1";
 
     private static readonly string[] Lines =
     {

@@ -218,17 +218,16 @@ SkinForger is free and always will be. If it made your game more fun, you can bu
 
 ### 1.2.0
 
-**Fixed**
+- Fixed: every animation in the Preview window played the same still idle.
+- Fixed: the replaced mouse cursor turned back into the game's own during start-up.
+- New: dump enemies and backgrounds (dumping only — replacing them is untested).
 
-- The replaced mouse cursor turned back into the game's own during start-up. Fixed.
-- In the Preview window every animation played the same idle. Each one now actually plays.
+### 1.2.1
 
-**New**
+- Fixed: the game froze on start-up.
+- New: a Dump now opens the folder it wrote.
+- Reload improved: a costume you have pictures for is used without clicking Edited.
 
-- Dump enemies: a new **Enemies** list in the window.
-- Dump backgrounds: a new **Backgrounds** list (the maps songs are played on, and the main menu).
-
-> Enemies and backgrounds are guaranteed to dump only — replacing them is untested.
 
 ---
 

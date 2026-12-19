@@ -78,6 +78,27 @@ public sealed class MainLayout
          name.Contains("cache", StringComparison.OrdinalIgnoreCase) ||
          name.Contains("backup", StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// Whether a costume folder under SkinCreator\Images holds work of the author's: one atlas folder, or
+    /// a picture lying in the folder itself (a flat loose-page folder). An empty folder says nothing about
+    /// what the author wants, and neither does one holding only SkinSwitchIcons -- Core writes that folder
+    /// by itself for whichever costume the selection screen shows, so it is no sign that anybody ever
+    /// dumped this costume. What asks: SkinForgerMod.UseOwnArtWhereItExists, which puts a costume on the
+    /// author's own pictures as soon as there are any (2026-12-19).
+    /// </summary>
+    public static bool HoldsOwnWork(IEnumerable<string>? subfolders, IEnumerable<string>? picturesInTheFolder)
+    {
+        foreach (string folder in subfolders ?? Enumerable.Empty<string>())
+        {
+            string name = Path.GetFileName((folder ?? string.Empty).TrimEnd('\\', '/'));
+            if (name.Length > 0 && !name.Equals(DumpNaming.ThumbnailFolder, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        foreach (string picture in picturesInTheFolder ?? Enumerable.Empty<string>())
+            if (!string.IsNullOrEmpty(picture)) return true;
+        return false;
+    }
+
     /// <summary>A file name safe on Windows, for a part name coming from the game's data.</summary>
     public static string SafeFileName(string? name)
     {

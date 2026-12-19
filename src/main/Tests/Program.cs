@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using SkinForger.Main.Pure;
 
 namespace SkinForger.Main.Tests;
@@ -677,6 +677,23 @@ internal static class Program
               DumpNaming.IsFrameByFrameAtlas(Path.Combine("C:", "x", "char_3_maid_cat2") + Path.DirectorySeparatorChar) &&
               !DumpNaming.IsFrameByFrameAtlas("1_rock_main_show") &&
               !DumpNaming.IsFrameByFrameAtlas("Bassist"));
+        // The cat ELFIN is Spine like every other elfin: one JSON per image, however its page is spelled.
+        Check("a costume folder with nothing but SkinSwitchIcons is not work",
+              !MainLayout.HoldsOwnWork(new[] { Path.Combine("C:", "Images", "Pilot", "SkinSwitchIcons") },
+                                       Array.Empty<string>()) &&
+              !MainLayout.HoldsOwnWork(Array.Empty<string>(), Array.Empty<string>()) &&
+              !MainLayout.HoldsOwnWork(null, null) &&
+              MainLayout.HoldsOwnWork(new[] { Path.Combine("C:", "Images", "Mio Sir", "elfin_cat") },
+                                      Array.Empty<string>()) &&
+              MainLayout.HoldsOwnWork(new[] { Path.Combine("C:", "Images", "x", "SkinSwitchIcons") },
+                                      new[] { "head.png" }) &&
+              MainLayout.HoldsOwnWork(Array.Empty<string>(), new[] { "road_00001.png" }));
+
+        Check("the cat elfin is not a cat skin",
+              !DumpNaming.IsFrameByFrameAtlas("elfin_cat") &&
+              !DumpNaming.IsFrameByFrameAtlas(Path.Combine("C:", "x", "Images", "Mio Sir", "elfin_cat")) &&
+              !DumpNaming.IsFrameByFrameAtlas("Elfin_Cat") &&
+              DumpNaming.IsFrameByFrameAtlas("char_1_rock_cat"));
 
         // The real Bassist hand_left entry: 512x2048 page, stored turned 90 degrees.
         PixelRect stored = RegionGeometry.StoredRect(0.36914062f, 0.7939453f, 0.49804688f, 0.7158203f, 512, 2048);

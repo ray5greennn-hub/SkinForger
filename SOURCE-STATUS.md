@@ -1,6 +1,6 @@
 # 源码状态 / Source status
 
-*最后更新：2026-12-18*
+*最后更新：2026-12-19*
 
 ## 一句话
 
@@ -24,9 +24,9 @@ SkinForger 现在**不含任何上游代码**，以 **《SkinForger 使用条款
 两份同名类型同时在场会让按名字的反射绑定变得不确定。源码与说明见
 `src/PreviewOriginalContractRestore/`。
 
-**可复现构建**：v1.2.0 包里的两个 DLL 就是本仓库 `src/core` 与 `src/main` 用
+**可复现构建**：v1.2.1 包里的两个 DLL 就是本仓库 `src/core` 与 `src/main` 用
 `dotnet build`（默认配置，两个工程都设了 `DebugType none`）编出来的，SHA256 与正在分发的文件
-逐字节一致（2026-12-18 核对）。SHA256 见 `RELEASE-HISTORY.md` 的「当前状态」，步骤见 `docs/BUILD.md`。
+逐字节一致（2026-12-19 核对）。SHA256 见 `RELEASE-HISTORY.md` 的「当前状态」，步骤见 `docs/BUILD.md`。
 换编译器版本或换机器不保证逐字节相同。**不要用 `-c Release` 编发布包**，原因见
 `RELEASE-HISTORY.md` 里那条注记。
 

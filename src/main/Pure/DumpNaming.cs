@@ -58,6 +58,12 @@ public sealed class DumpNaming
     {
         string name = (atlasOrFolder ?? string.Empty).TrimEnd('\\', '/');
         name = Path.GetFileName(name);
+        // An ELFIN that happens to BE the cat is not a cat skin. elfin_cat is Spine, like every other
+        // elfin, and it was the only thing the "_cat" rule ever got wrong: the cat elfin's folder came
+        // out of a Dump with one anchors.json and no per-image JSON to edit (2026-12-18, the author:
+        // "mio sir 不是逐帧 ... 全部都按照 spine 动画那样一个图片拆分一个 json 文件方便修改").
+        // The rule stays a name rule, because the game's config still has no isCat field.
+        if (name.StartsWith("elfin", StringComparison.OrdinalIgnoreCase)) return false;
         return name.IndexOf("_cat", StringComparison.OrdinalIgnoreCase) >= 0;
     }
 
