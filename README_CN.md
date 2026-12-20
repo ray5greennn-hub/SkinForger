@@ -11,6 +11,8 @@
 
 ## 三步装好
 
+> **先下载：[最新版 Releases](https://github.com/ray5greennn-hub/SkinForger/releases/latest)** —— 下载 `SkinForger-v<版本>.zip` 并解压，里面就是下面要用的 `SkinForger` 文件夹。
+
 1. **装 MelonLoader**（Mod 加载器，用 **0.7** 系列）——
    到 [MelonLoader 发布页](https://github.com/LavaGang/MelonLoader/releases) 下载安装器，运行后选游戏目录里的 `MuseDash.exe`。
 2. **把 `SkinForger` 文件夹整个丢进游戏的 `Mods` 文件夹。**
@@ -45,6 +47,7 @@
 
 | 项目 | 说明 |
 |---|---|
+| SkinForger 本体 | [最新版 Releases](https://github.com/ray5greennn-hub/SkinForger/releases/latest) 里的 `SkinForger-v<版本>.zip` |
 | 游戏 | **Steam 版** Muse Dash（Windows 电脑）。手机版、其他平台**不支持** |
 | 前置 Mod | **MelonLoader 0.7.x**（开发时用的是 0.7.4） |
 | 其他 Mod | 不需要 |
@@ -135,11 +138,11 @@ Muse Dash\
 | 扩框是怎么做到的 | `docs/expansion/扩框机制说明.txt` —— 不需要用过 Spine 也能看懂 |
 | 运行时代码 | `src/core/`（模块）、`src/main/`（Main）、`src/<功能>/Runtime/` |
 | 为什么把 Main 整个重写了 | `docs/为什么重写了Main.md` |
-| 踩过的坑和解法 | `docs/development-logs/BUG_LOG.md`（70 条） |
+| 踩过的坑和解法 | `docs/development-logs/BUG_LOG.md`（85 条） |
 | 每个功能为什么这么做 | `docs/development-logs/开发历程.md` |
 | 怎么编译 | `docs/BUILD.md` |
 
-仓库源码编译出的 `SkinForger.Core.dll` 和 `SkinForger.Melon.dll` 与发布包里的**逐字节一致**。
+仓库源码编译出的 `SkinForger.Core.dll` 和 `SkinForger.Melon.dll` 与发布包里的**逐字节一致**（同一台机器、同一个编译器版本；换机器不保证）。
 
 > **想自己做皮肤？** 按 `1` 就是创作者界面，完整教程见本仓库根目录的
 > **[SkinForger 皮肤制作教程_CN.pdf](SkinForger%20%E7%9A%AE%E8%82%A4%E5%88%B6%E4%BD%9C%E6%95%99%E7%A8%8B_CN.pdf)**（English: **[SkinMakingTutorial_EN.pdf](SkinForger%20SkinMakingTutorial_EN.pdf)**）。
@@ -215,18 +218,17 @@ SkinForger 是免费的，以后也一直免费。如果它让你玩得开心，
 
 ## 更新记录
 
-### 1.2.0
-
-- 修复了预览窗口无论选哪个动作都会播成同一个静态待机。
-- 修复了换过的鼠标指针会在启动途中变回游戏原版。
-- 新增导出敌人与背景的选项（敌人和背景只保证能导出，能不能换上我没测过）。
-
 ### 1.2.1
 
 - 修复了启动卡死的问题。
 - 新增 Dump 后自动打开对应文件夹。
 - 优化了 Reload（有自己的图就自动启用，不用再点 Edited）。
 
+### 1.2.0
+
+- 修复了预览窗口无论选哪个动作都会播成同一个静态待机。
+- 修复了换过的鼠标指针会在启动途中变回游戏原版。
+- 新增导出敌人与背景的选项（敌人和背景只保证能导出，能不能换上我没测过）。
 
 ---
 

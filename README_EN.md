@@ -1,5 +1,6 @@
 # SkinForger
 
+[中文](README_CN.md) · **English**
 
 A skin mod for **Muse Dash on Steam**.
 Once it is installed, press **`0`** in game to switch skin packs on and off, giving characters and elfins a new look. Turn the switches off and you are back to the original game.
@@ -9,6 +10,8 @@ Once it is installed, press **`0`** in game to switch skin packs on and off, giv
 ---
 
 ## Install in three steps
+
+> **Get it first: [latest release](https://github.com/ray5greennn-hub/SkinForger/releases/latest)** — download `SkinForger-v<version>.zip` and unzip it; inside is the `SkinForger` folder used below.
 
 1. **Install MelonLoader** (the mod loader — use the **0.7** series).
    Grab the installer from the [MelonLoader releases page](https://github.com/LavaGang/MelonLoader/releases), run it, and point it at `MuseDash.exe` in your game folder.
@@ -44,6 +47,7 @@ Press **`0`** on the main menu to open the **Skin Library**; press it again to c
 
 | Item | Notes |
 |---|---|
+| SkinForger itself | `SkinForger-v<version>.zip` from the [latest release](https://github.com/ray5greennn-hub/SkinForger/releases/latest) |
 | Game | Muse Dash, **Steam version** (Windows PC). Mobile and other platforms are **not supported** |
 | Prerequisite | **MelonLoader 0.7.x** (0.7.4 was used during development) |
 | Other mods | None needed |
@@ -134,11 +138,11 @@ Thanks to the original author all the same — without that code this project wo
 | How frame expansion works | `docs/expansion/扩框机制说明.txt` — readable even if you have never touched Spine |
 | Runtime code | `src/core/` (modules), `src/main/` (Main), `src/<feature>/Runtime/` |
 | Why Main was rewritten from scratch | `docs/为什么重写了Main.md` |
-| Bugs hit and how they were solved | `docs/development-logs/BUG_LOG.md` (70 entries) |
+| Bugs hit and how they were solved | `docs/development-logs/BUG_LOG.md` (85 entries) |
 | Why each feature is built the way it is | `docs/development-logs/开发历程.md` |
 | How to build | `docs/BUILD.md` |
 
-`SkinForger.Core.dll` and `SkinForger.Melon.dll` built from this repository are **byte-for-byte identical** to the ones in the release package.
+`SkinForger.Core.dll` and `SkinForger.Melon.dll` built from this repository are **byte-for-byte identical** to the ones in the release package (same machine, same compiler version; across machines it is not guaranteed).
 
 > **Want to make your own skins?** Press `1` for the creator interface, and see
 > **[SkinForger SkinMakingTutorial_EN.pdf](SkinForger%20SkinMakingTutorial_EN.pdf)** in the repository root (中文: **[皮肤制作教程_CN.pdf](SkinForger%20%E7%9A%AE%E8%82%A4%E5%88%B6%E4%BD%9C%E6%95%99%E7%A8%8B_CN.pdf)**).
@@ -216,18 +220,17 @@ SkinForger is free and always will be. If it made your game more fun, you can bu
 
 ## Changelog
 
-### 1.2.0
-
-- Fixed: every animation in the Preview window played the same still idle.
-- Fixed: the replaced mouse cursor turned back into the game's own during start-up.
-- New: dump enemies and backgrounds (dumping only — replacing them is untested).
-
 ### 1.2.1
 
 - Fixed: the game froze on start-up.
 - New: a Dump now opens the folder it wrote.
 - Reload improved: a costume you have pictures for is used without clicking Edited.
 
+### 1.2.0
+
+- Fixed: every animation in the Preview window played the same still idle.
+- Fixed: the replaced mouse cursor turned back into the game's own during start-up.
+- New: dump enemies and backgrounds (dumping only — replacing them is untested).
 
 ---
 
